@@ -117,13 +117,13 @@ export function SettingsPage() {
               key={id}
               type="button"
               onClick={() => handleThemeChange(id)}
-              className={`flex items-center justify-center gap-2 rounded-xl px-3 py-2.5 text-sm font-medium transition ${
+              className={`flex items-center justify-center gap-1.5 rounded-xl px-2 py-2.5 text-xs font-medium transition sm:gap-2 sm:px-3 sm:text-sm ${
                 theme === id
                   ? 'bg-indigo-600 text-white shadow-sm'
                   : 'bg-slate-100 text-slate-700 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300 dark:hover:bg-slate-700'
               }`}
             >
-              <Icon className="h-4 w-4" />
+              <Icon className="h-4 w-4 shrink-0" />
               {label}
             </button>
           ))}
@@ -143,12 +143,12 @@ export function SettingsPage() {
             onChange={(e) => setDisplayName(e.target.value)}
             maxLength={24}
             placeholder="Your nickname"
-            className="flex-1 rounded-xl border border-slate-300 bg-transparent px-3.5 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700"
+            className="min-w-0 flex-1 rounded-xl border border-slate-300 bg-transparent px-3.5 py-2 text-sm outline-none focus:border-indigo-500 dark:border-slate-700"
           />
           <button
             type="button"
             onClick={handleSaveProfile}
-            className="rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
+            className="shrink-0 rounded-xl bg-slate-900 px-4 py-2 text-sm font-semibold text-white transition hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
           >
             Save
           </button>
@@ -191,7 +191,7 @@ export function SettingsPage() {
 
       {/* Per-App Local Data */}
       <section className="rounded-2xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <div>
             <h2 className="text-base font-semibold">Mini-App Storage (IndexedDB)</h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
@@ -201,7 +201,7 @@ export function SettingsPage() {
           <button
             type="button"
             onClick={() => void handleClearAll()}
-            className="text-xs font-semibold text-rose-600 hover:underline dark:text-rose-400"
+            className="shrink-0 text-xs font-semibold text-rose-600 hover:underline dark:text-rose-400"
           >
             Clear All
           </button>

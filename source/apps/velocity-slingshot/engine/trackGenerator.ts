@@ -557,7 +557,7 @@ function populateChunk(
         startZ: segStart,
         endZ: segStart + bridgeLen,
         side,
-        centerX: side * (ROAD_HALF_WIDTH * 0.56),
+        centerX: side * (ROAD_HALF_WIDTH * 0.5),
         halfWidth: 1.9,
         elevation: 1.8,
         tier: 1,
@@ -573,8 +573,8 @@ function populateChunk(
         startZ: segStart + 6,
         endZ: segStart + bridgeLen + 14,
         side: highSide,
-        centerX: highSide * (ROAD_HALF_WIDTH * 0.56),
-        halfWidth: 1.55,
+        centerX: highSide * (ROAD_HALF_WIDTH * 0.5),
+        halfWidth: 1.75,
         elevation: 3.6,
         tier: 2,
         deckColor: sceneId === 'neon-highway' ? '#0891b2' : '#d97706',
@@ -583,23 +583,23 @@ function populateChunk(
       bridges.push(skyBridge);
       bridgePositions.push(segStart + bridgeLen * 0.5);
 
-      // Entry ramp for Mid Ledge (+1.8m)
+      // Entry ramp for Mid Ledge (+1.8m) — flush with midBridge.startZ
       entities.push({
         id: `bridge-ramp-${chunkIndex}-${b}-mid`,
         kind: 'jump-ramp',
-        z: segStart - 8,
+        z: segStart - 6,
         x: midBridge.centerX,
         length: 12,
-        width: 2.9,
+        width: 3.1,
       });
-      // High-kick entry ramp for Sky-Deck (+3.6m)
+      // High-kick entry ramp for Sky-Deck (+3.6m) — lip ends flush at skyBridge.startZ
       entities.push({
         id: `bridge-ramp-${chunkIndex}-${b}-sky`,
         kind: 'jump-ramp',
-        z: segStart - 10,
+        z: segStart,
         x: skyBridge.centerX,
         length: 13,
-        width: 2.8,
+        width: 3.0,
         highKick: true,
       });
       // Mid Ledge reward: speed strip + single (?) box
@@ -637,8 +637,8 @@ function populateChunk(
         startZ: segStart,
         endZ: segStart + bridgeLen,
         side,
-        centerX: side * (ROAD_HALF_WIDTH * 0.56),
-        halfWidth: 1.7,
+        centerX: side * (ROAD_HALF_WIDTH * 0.5),
+        halfWidth: 1.85,
         elevation: 1.65,
         tier: 1,
         deckColor: '#92400e',
@@ -657,14 +657,14 @@ function populateChunk(
         width: 1.85,
       });
 
-      // Entry jump ramp guiding player up onto the high bridge
+      // Entry jump ramp guiding player up onto the high bridge — flush with bridge.startZ
       entities.push({
         id: `bridge-ramp-${chunkIndex}-${b}`,
         kind: 'jump-ramp',
-        z: segStart - 8,
+        z: segStart - 6,
         x: bridge.centerX,
         length: 12,
-        width: 2.8,
+        width: 3.0,
       });
     }
   }
@@ -704,6 +704,18 @@ function populateChunk(
   const spawnEnd = endZ - (length > 2000 ? 110 : 50);
   const spacing = Math.max(22, 39 / diff.obstacleDensity);
 
+  const wallStartZ =
+    difficultyId === 'easy'
+      ? Infinity
+      : difficultyId === 'medium'
+        ? mode === 'level'
+          ? LEVEL_DISTANCE_M * 0.5
+          : ENDLESS_CHUNK_M
+        : mode === 'level'
+          ? 900
+          : 600;
+  let spawnedWallCount = 0;
+
   let z = spawnStart;
   let seq = 0;
   while (z < spawnEnd) {
@@ -714,8 +726,10 @@ function populateChunk(
     const laneX = (rng() * 2 - 1) * maxLaneX;
     const roll = rng();
 
-    // Avoid piling right on top of a bridge ramp entry
-    const nearBridgeCenter = bridgePositions.some((bz) => Math.abs(z - bz) < 28);
+    // Avoid piling right on top of a bridge ramp entry, bridge span, or checkpoint gate
+    const nearAnyBridge = bridges.some((b) => z >= b.startZ - 26 && z <= b.endZ + 16);
+    const nearBridgeCenter = nearAnyBridge || bridgePositions.some((bz) => Math.abs(z - bz) < 28);
+    const nearCheckpoint = z >= 970 && ((z % 1000) < 30 || (z % 1000) > 970);
 
     // Tapered progress ratio (0 = start, 1 = end)
     const progressRatio =
@@ -774,25 +788,92 @@ function populateChunk(
         width: 1.3,
         pushedOffsetX: 0,
       });
-    } else if (rng() < 0.6) {
-      entities.push({
-        id: `light-${chunkIndex}-${seq}`,
-        kind: 'light-obstacle',
-        z,
-        x: laneX,
-        width: 1.3,
-      });
     } else {
-      entities.push({
-        id: `heavy-${chunkIndex}-${seq}`,
-        kind: 'heavy-obstacle',
-        z,
-        x: laneX,
-        width: 1.48,
-      });
+      const hazardRoll = rng();
+      const wallProb =
+        !nearAnyBridge && !nearCheckpoint && z >= wallStartZ
+          ? difficultyId === 'difficult'
+            ? 0.16
+            : 0.12
+          : 0;
+      const stoneProb =
+        !nearAnyBridge && !nearCheckpoint && z >= 260 ? 0.09 + diff.order * 0.03 : 0;
+
+      if (hazardRoll < wallProb) {
+        const limitX = Math.max(2.6, localHalfWidth - 1.15);
+        const gapWidth = clamp(limitX * 0.68, 2.35, 3.6);
+        const outerEdge = localHalfWidth + 0.35;
+        const innerEdge = limitX - gapWidth;
+        const side: -1 | 1 = rng() < 0.5 ? -1 : 1;
+        const wallWidth = outerEdge + innerEdge;
+        const wallCenterX = side * ((outerEdge - innerEdge) * 0.5);
+        entities.push({
+          id: `wall-${chunkIndex}-${seq}`,
+          kind: 'wall-hazard',
+          z,
+          x: wallCenterX,
+          width: wallWidth,
+          wallHeight: 2.2,
+        });
+        spawnedWallCount += 1;
+      } else if (hazardRoll < wallProb + stoneProb) {
+        entities.push({
+          id: `stone-${chunkIndex}-${seq}`,
+          kind: 'rolling-stone',
+          z,
+          x: clamp(laneX * 0.78, -maxLaneX * 0.85, maxLaneX * 0.85),
+          width: 2.2,
+          rollSpeed: 9.5 + diff.order * 2.5 + rng() * 3.5,
+          rollActive: false,
+          rollAngle: 0,
+        });
+      } else if (hazardRoll < wallProb + stoneProb + (1 - wallProb - stoneProb) * 0.6) {
+        entities.push({
+          id: `light-${chunkIndex}-${seq}`,
+          kind: 'light-obstacle',
+          z,
+          x: laneX,
+          width: 1.3,
+        });
+      } else {
+        entities.push({
+          id: `heavy-${chunkIndex}-${seq}`,
+          kind: 'heavy-obstacle',
+          z,
+          x: laneX,
+          width: 1.48,
+        });
+      }
     }
 
     z += spacing * (0.76 + rng() * 0.42);
+  }
+
+  // Ensure at least one wall hazard appears when a chunk extends well past wallStartZ
+  if (spawnedWallCount === 0 && endZ > wallStartZ + 400) {
+    let fallbackZ = wallStartZ + 220;
+    for (let attempt = 0; attempt < 8 && fallbackZ < spawnEnd; attempt += 1) {
+      const blocked =
+        bridges.some((b) => fallbackZ >= b.startZ - 26 && fallbackZ <= b.endZ + 16) ||
+        (fallbackZ >= 970 && ((fallbackZ % 1000) < 30 || (fallbackZ % 1000) > 970));
+      if (!blocked) break;
+      fallbackZ += 90;
+    }
+    const env = fallbackZ <= 26 ? 0 : fallbackZ >= 72 ? 1 : (fallbackZ - 26) / 46;
+    const localHalfWidth = sampleWaveHalfWidth(wave, fallbackZ, env);
+    const limitX = Math.max(2.6, localHalfWidth - 1.15);
+    const gapWidth = clamp(limitX * 0.68, 2.35, 3.6);
+    const outerEdge = localHalfWidth + 0.35;
+    const innerEdge = limitX - gapWidth;
+    const side: -1 | 1 = rng() < 0.5 ? -1 : 1;
+    entities.push({
+      id: `wall-${chunkIndex}-fallback`,
+      kind: 'wall-hazard',
+      z: fallbackZ,
+      x: side * ((outerEdge - innerEdge) * 0.5),
+      width: outerEdge + innerEdge,
+      wallHeight: 2.2,
+    });
   }
 
   // Two generous early bonus (?) mystery boxes near the start of each course

@@ -76,7 +76,7 @@ export function SlotMachineOverlay({ kind, outcomes, onFinish }: SlotMachineOver
       role="dialog"
       aria-label={isTriple ? 'Triple jackpot slot machine' : 'Mystery power-up slot machine'}
       onClick={handleTap}
-      className="absolute inset-0 z-40 flex flex-col items-center justify-center bg-slate-950/78 px-4 backdrop-blur-md select-none"
+      className="absolute inset-0 z-40 flex flex-col items-center justify-center overflow-hidden bg-slate-950/78 px-4 py-3 backdrop-blur-md select-none"
     >
       {/* Ambient radial spotlight */}
       <div
@@ -87,7 +87,7 @@ export function SlotMachineOverlay({ kind, outcomes, onFinish }: SlotMachineOver
 
       {/* Brushed titanium & neon arcade cabinet */}
       <div
-        className={`relative w-full max-w-[330px] overflow-hidden rounded-[28px] border-2 p-5 text-center shadow-[0_24px_64px_rgba(0,0,0,0.65)] ${
+        className={`relative max-h-full w-full max-w-[330px] overflow-y-auto overscroll-contain rounded-[28px] border-2 p-5 text-center shadow-[0_24px_64px_rgba(0,0,0,0.65)] ${
           isTriple
             ? 'border-fuchsia-400/90 bg-gradient-to-b from-fuchsia-950 via-slate-900 to-slate-950'
             : 'border-amber-300/90 bg-gradient-to-b from-slate-800 via-slate-900 to-slate-950'
@@ -129,8 +129,8 @@ export function SlotMachineOverlay({ kind, outcomes, onFinish }: SlotMachineOver
             return (
               <div
                 key={idx}
-                className={`relative flex flex-col items-center rounded-2xl border-2 px-2.5 py-3 shadow-lg transition-all duration-200 ${
-                  isTriple ? 'w-[82px]' : 'w-36'
+                className={`relative flex flex-col items-center rounded-2xl border-2 px-2 py-3 shadow-lg transition-all duration-200 sm:px-2.5 ${
+                  isTriple ? 'min-w-0 max-w-[88px] flex-1' : 'w-36 max-w-full'
                 } ${
                   phase === 'revealed'
                     ? outcome.accepted

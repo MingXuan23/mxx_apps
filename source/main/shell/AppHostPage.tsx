@@ -18,8 +18,8 @@ class MiniAppErrorBoundary extends Component<{ children: ReactNode }, ErrorBound
   render() {
     if (this.state.hasError) {
       return (
-        <div className="flex h-dvh w-screen items-center justify-center bg-slate-50 p-6 dark:bg-slate-950">
-          <div className="max-w-sm rounded-2xl border border-rose-500/30 bg-rose-50 p-6 text-center dark:bg-rose-950/30">
+        <div className="flex h-dvh w-screen items-center overflow-y-auto overscroll-contain bg-slate-50 p-6 dark:bg-slate-950">
+          <div className="mx-auto my-auto max-w-sm rounded-2xl border border-rose-500/30 bg-rose-50 p-6 text-center dark:bg-rose-950/30">
             <p className="font-semibold text-rose-700 dark:text-rose-300">
               Something went wrong while running this mini-app.
             </p>
@@ -53,8 +53,8 @@ export function AppHostPage() {
 
   if (!manifest || !LazyApp || !scopedStorage) {
     return (
-      <div className="flex h-dvh w-screen items-center justify-center bg-slate-50 p-6 dark:bg-slate-950">
-        <div className="max-w-sm rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
+      <div className="flex h-dvh w-screen items-center overflow-y-auto overscroll-contain bg-slate-50 p-6 dark:bg-slate-950">
+        <div className="mx-auto my-auto max-w-sm rounded-2xl border border-slate-200 bg-white p-8 text-center dark:border-slate-800 dark:bg-slate-900">
           <h1 className="text-xl font-bold">Mini-app not found</h1>
           <p className="mt-2 text-sm text-slate-500 dark:text-slate-400">
             The app you requested does not exist in this build of Mxx Apps.

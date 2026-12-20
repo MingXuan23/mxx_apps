@@ -74,8 +74,8 @@ export default function TicTacToeApp({ storage }: MiniAppProps) {
       : `Player ${game.currentTurn}'s turn`;
 
   return (
-    <div className="flex h-dvh w-full flex-col items-center justify-center overflow-y-auto px-4 pt-14 pb-6">
-      <div className="w-full max-w-md space-y-6">
+    <div className="flex h-dvh w-full flex-col items-center overflow-y-auto overscroll-contain px-4 pt-14 pb-6">
+      <div className="my-auto w-full max-w-md space-y-6">
       {/* Scoreboard */}
       <div className="grid grid-cols-3 gap-3 text-center">
         <div className="rounded-2xl border border-indigo-500/20 bg-indigo-50/70 p-3 dark:bg-indigo-950/30">

@@ -167,12 +167,18 @@ export type TrackEntityKind =
   | 'checkpoint'
   | 'biome-portal'
   | 'stunt-token'
+  | 'speed-ring'
+  | 'special-action-token'
   | 'light-obstacle'
   | 'heavy-obstacle'
+  | 'wall-hazard'
+  | 'rolling-stone'
   | 'enemy'
   | 'dash-pad'
   | 'jump-ramp'
   | 'friction-patch';
+
+export type SpeedRingTier = 1 | 2 | 3;
 
 export interface TrackEntity {
   id: string;
@@ -211,6 +217,22 @@ export interface TrackEntity {
   portalSceneId?: SceneId;
   /** Extra upward kick for jump ramps leading onto high sky-decks (+3.6m). */
   highKick?: boolean;
+  /** Height in meters for kind === 'wall-hazard' (default 2.2m). */
+  wallHeight?: number;
+  /** Oncoming roll speed along -z in m/s for kind === 'rolling-stone'. */
+  rollSpeed?: number;
+  /** Activated once rider approaches within horizon for kind === 'rolling-stone'. */
+  rollActive?: boolean;
+  /** Accumulated roll angle in radians for 3D rolling rotation. */
+  rollAngle?: number;
+  /** Speed challenge ring tier (1 = 100+, 2 = 200+, 3 = 300+ km/h). */
+  ringTier?: SpeedRingTier;
+  /** Special action token tier (1 / 2 / 3) matching ring stage. */
+  specialTier?: SpeedRingTier;
+  /** Shared theme special token id (special:<sceneId>:tier-<tier>). */
+  specialTokenId?: string;
+  /** Theme scene id for a special action token. */
+  specialSceneId?: SceneId;
 }
 
 export interface BridgeSection {
@@ -329,7 +351,11 @@ export type EffectEventType =
   | 'ski-jump-launch'
   | 'checkpoint'
   | 'skid-slight'
-  | 'skid-serious';
+  | 'skid-serious'
+  | 'speed-ring-enter'
+  | 'speed-ring-exit'
+  | 'speed-ring-end'
+  | 'special-token';
 
 export interface EffectEvent {
   id: number;
@@ -400,6 +426,22 @@ export interface ActiveRunState {
   activeStuntMove: StuntMoveType | null;
   completedStuntIds: string[];
   runCollectedStuntIds: string[];
+  /** Yellow Magic Speed Challenge Ring state (100 / 200 / 300+ km/h). */
+  speedRingTier: 0 | SpeedRingTier;
+  speedRingTimer: number;
+  speedRingElapsed: number;
+  speedRingTokenSpawned: boolean;
+  speedRingTokenSpawnAt: number;
+  speedRingSpawnCheckTimer: number;
+  speedRingSpawnMisses: number;
+  /** Special Action Token / Star tracking. */
+  runSpecialStars: number;
+  runSpecialTierCounts: Record<SpeedRingTier, number>;
+  runCollectedSpecialTiers: SpeedRingTier[];
+  runCollectedSpecialTokenIds: string[];
+  completedSpecialTokenIds: string[];
+  activeSpecialActionLabel: string | null;
+  activeSpecialActionTier: 0 | SpeedRingTier;
   /** Power-up tray (max 3 slots, max 5 each). */
   slots: PowerUpSlot[];
   pendingMysteryBox: PendingMysteryBox | null;
@@ -433,7 +475,7 @@ export interface ActiveRunState {
   nextEventId: number;
   pendingEffects: EffectEvent[];
   lastToast: { text: string; tone: 'gold' | 'cyan' | 'rose' | 'emerald'; until: number } | null;
-  crashReason: 'heavy-obstacle' | 'enemy' | 'cliff' | 'stall' | null;
+  crashReason: 'heavy-obstacle' | 'enemy' | 'cliff' | 'stall' | 'wall' | 'rolling-stone' | null;
 }
 
 export interface SlingshotProgressData {
@@ -441,6 +483,7 @@ export interface SlingshotProgressData {
   completedCourses: Record<string, boolean>;
   courseBestScores: Record<string, number>;
   collectedStuntIds: string[];
+  collectedSpecialTokenIds?: string[];
   endlessBestDistance: Record<string, number>;
 }
 
@@ -453,4 +496,8 @@ export interface SlingshotPreferencesData {
 
 export function makeCourseKey(sceneId: SceneId, difficultyId: DifficultyId): string {
   return `${sceneId}:${difficultyId}`;
+}
+
+export function makeSpecialTokenId(sceneId: SceneId, tier: SpeedRingTier): string {
+  return `special:${sceneId}:tier-${tier}`;
 }

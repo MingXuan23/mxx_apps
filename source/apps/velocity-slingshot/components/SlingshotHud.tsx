@@ -1,7 +1,7 @@
 import { Pause, Settings, Volume2, VolumeX } from 'lucide-react';
 import { msToKmh } from '../engine/physics';
-import { SCENE_BY_ID } from '../registries';
-import type { ActiveRunState } from '../types';
+import { SCENE_BY_ID, SPECIAL_ACTION_TIER_CALLOUTS } from '../registries';
+import type { ActiveRunState, SpeedRingTier } from '../types';
 
 interface SlingshotHudProps {
   snapshot: ActiveRunState;
@@ -25,7 +25,15 @@ export function SlingshotHud({
   onOpenSettings,
 }: SlingshotHudProps) {
   const speedKmh = Math.round(msToKmh(snapshot.speed));
-  const speedPct = Math.min(100, Math.round((speedKmh / 140) * 100));
+  const maxGaugeKmh =
+    snapshot.speedRingTier >= 3
+      ? 360
+      : snapshot.speedRingTier === 2
+        ? 320
+        : snapshot.speedRingTier === 1
+          ? 220
+          : 140;
+  const speedPct = Math.min(100, Math.round((speedKmh / maxGaugeKmh) * 100));
   const slopeDeg = Math.round(snapshot.slopeDeg);
   const scene = SCENE_BY_ID[snapshot.sceneId];
   const isDiveBoost = snapshot.phase === 'running' && snapshot.slopeDeg < -1.5 && snapshot.pitchVisual > 0.25;
@@ -33,7 +41,9 @@ export function SlingshotHud({
   const speedTone =
     snapshot.phase === 'stalling' || speedKmh < 12
       ? 'from-rose-500 to-amber-500'
-      : snapshot.superFlashTimer > 0
+      : snapshot.speedRingTier > 0
+        ? 'from-amber-400 via-yellow-300 to-white'
+        : snapshot.superFlashTimer > 0
         ? 'from-amber-200 via-yellow-300 to-white'
         : snapshot.rocketTimer > 0
           ? snapshot.superRocket
@@ -63,8 +73,12 @@ export function SlingshotHud({
   const distKm = (snapshot.z / 1000).toFixed(2);
   const targetKm = totalDistanceM ? (totalDistanceM / 1000).toFixed(1) : null;
 
+  const specialTier =
+    snapshot.phase === 'stunt-slowmo' ? snapshot.activeSpecialActionTier : 0;
+
   return (
-    <div className="pointer-events-none absolute inset-x-0 top-0 z-20 p-2.5 pl-12 select-none sm:pl-16">
+    <>
+      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 p-2.5 pl-12 select-none sm:pl-16">
       {/* Main top glance bar */}
       <div className="flex items-start justify-between gap-2">
         {/* Speedometer + Momentum Bar */}
@@ -141,6 +155,21 @@ export function SlingshotHud({
 
       {/* Active power-up & road grip status pills */}
       <div className="mt-1.5 flex flex-wrap items-center gap-1">
+        {snapshot.speedRingTier > 0 && (
+          <>
+            <span className="animate-pulse rounded-full bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-200 px-2 py-0.5 text-[10px] font-black text-slate-950 shadow ring-1 ring-yellow-100">
+              🟡 LOCK {snapshot.speedRingTier * 100}+ KM/H • {snapshot.speedRingTimer.toFixed(1)}s
+            </span>
+            <span className="rounded-full bg-slate-950/75 px-2 py-0.5 text-[9px] font-black text-yellow-200 ring-1 ring-yellow-300/40">
+              ⬆ DASH • ⚙️ EXITS
+            </span>
+          </>
+        )}
+        {snapshot.runSpecialStars > 0 && (
+          <span className="rounded-full bg-amber-400/95 px-2 py-0.5 text-[10px] font-black text-slate-950 shadow ring-1 ring-yellow-100">
+            ★ {snapshot.runSpecialStars}
+          </span>
+        )}
         {snapshot.controlState === 'low-friction' && (
           <span className="rounded-full bg-sky-300/90 px-2 py-0.5 text-[10px] font-black text-slate-950 shadow">
             🧊 LOW FRICTION
@@ -225,7 +254,7 @@ export function SlingshotHud({
                 : 'bg-rose-500/90 text-white'
             }`}
           >
-            {snapshot.superTitan ? '★ 2.3× ⚙️' : '⚙️ TITAN'} {snapshot.titanTimer.toFixed(1)}s
+            {snapshot.superTitan ? '★ 2.75× ⚙️' : '⚙️ TITAN'} {snapshot.titanTimer.toFixed(1)}s
           </span>
         )}
         {snapshot.nearMissCombo > 1 && (
@@ -250,7 +279,7 @@ export function SlingshotHud({
       )}
 
       {/* Event toast badge */}
-      {snapshot.lastToast && snapshot.phase !== 'stalling' && (
+      {snapshot.lastToast && snapshot.phase !== 'stalling' && specialTier === 0 && (
         <div className="mt-2 flex justify-center">
           <span
             className={`rounded-full border px-3 py-1 text-[11px] font-black tracking-wide shadow-lg backdrop-blur-sm ${
@@ -268,8 +297,8 @@ export function SlingshotHud({
         </div>
       )}
 
-      {/* Slow-motion Stunt Cutaway badge */}
-      {snapshot.phase === 'stunt-slowmo' && (
+      {/* Standard slow-motion stunt badge */}
+      {snapshot.phase === 'stunt-slowmo' && specialTier === 0 && (
         <div className="mt-2 flex justify-center">
           <span className="rounded-full border border-emerald-200 bg-emerald-500/90 px-3 py-1 text-[11px] font-black tracking-wider text-slate-950 shadow-lg">
             ✦ SLOW-MO STUNT ✦
@@ -277,5 +306,28 @@ export function SlingshotHud({
         </div>
       )}
     </div>
+
+      {/* Full-width true top-centre Special Action celebration callout */}
+      {specialTier > 0 && (
+        <div className="pointer-events-none absolute inset-x-0 top-20 z-30 flex flex-col items-center px-4 text-center select-none">
+          <p
+            className={`animate-bounce bg-gradient-to-b from-white via-yellow-200 to-amber-400 bg-clip-text font-black tracking-wider text-transparent drop-shadow-[0_0_18px_rgba(250,204,21,0.95)] ${
+              specialTier >= 3
+                ? 'text-4xl'
+                : specialTier === 2
+                  ? 'text-3xl'
+                  : 'text-2xl'
+            }`}
+          >
+            {SPECIAL_ACTION_TIER_CALLOUTS[specialTier as SpeedRingTier]}
+          </p>
+          {snapshot.activeSpecialActionLabel && (
+            <span className="mt-1 rounded-full border border-yellow-200 bg-gradient-to-r from-amber-400 via-yellow-300 to-amber-200 px-3.5 py-1 text-[11px] font-black tracking-wider text-slate-950 shadow-[0_0_20px_rgba(250,204,21,0.75)]">
+              ★ {snapshot.activeSpecialActionLabel} ★
+            </span>
+          )}
+        </div>
+      )}
+    </>
   );
 }
