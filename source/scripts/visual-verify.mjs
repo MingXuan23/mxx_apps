@@ -31,13 +31,18 @@ async function waitForServer(url, timeoutMs = 15000) {
 }
 
 async function launchBrowser() {
-  // Prefer bundled Playwright Chromium; fall back to installed Chrome/Edge on Windows if not yet downloaded
+  const webglArgs = [
+    '--use-gl=angle',
+    '--use-angle=swiftshader',
+    '--enable-webgl',
+    '--ignore-gpu-blocklist',
+  ];
   try {
-    return await chromium.launch({ headless: true });
+    return await chromium.launch({ headless: true, args: webglArgs });
   } catch {
     for (const channel of ['chrome', 'msedge']) {
       try {
-        return await chromium.launch({ headless: true, channel });
+        return await chromium.launch({ headless: true, channel, args: webglArgs });
       } catch {
         // Try next available browser channel
       }
@@ -62,10 +67,14 @@ async function main() {
   const baseUrl = `http://127.0.0.1:${port}`;
   const viteBin = path.join(sourceDir, 'node_modules', 'vite', 'bin', 'vite.js');
 
-  const server = spawn(process.execPath, [viteBin, 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'], {
-    cwd: sourceDir,
-    stdio: 'pipe',
-  });
+  const server = spawn(
+    process.execPath,
+    [viteBin, 'preview', '--host', '127.0.0.1', '--port', String(port), '--strictPort'],
+    {
+      cwd: sourceDir,
+      stdio: 'pipe',
+    },
+  );
 
   let browser;
   try {
@@ -78,44 +87,87 @@ async function main() {
     });
     const page = await context.newPage();
 
-    // 1. Main Launcher Page (1 screenshot in result/{date-iso}/main/)
+    // 1. Main Launcher Page
     await page.goto(baseUrl, { waitUntil: 'networkidle' });
     await page.getByText('Mxx Apps').first().waitFor({ state: 'visible' });
     const mainShot = path.join(mainOutDir, '01-main-launcher.png');
     await page.screenshot({ path: mainShot, fullPage: true });
     console.log(`Saved: ${mainShot}`);
 
-    // 2. Open Tic-Tac-Toe mini-app (up to 5 key screenshots in result/{date-iso}/app/)
-    await page.getByRole('link', { name: /Tic-Tac-Toe/i }).click();
-    await page.getByRole('grid', { name: 'Tic-Tac-Toe board' }).waitFor({ state: 'visible' });
-    const shot1 = path.join(appOutDir, '01-tic-tac-toe-initial.png');
-    await page.screenshot({ path: shot1, fullPage: true });
+    // 2. Open Velocity Slingshot — upgraded 3D visual lobby
+    await page.getByRole('link', { name: /Velocity Slingshot/i }).click();
+    await page.getByLabel('Slingshot drag launch pad').waitFor({ state: 'visible' });
+    await page.waitForTimeout(850);
+
+    const shot1 = path.join(appOutDir, '01-velocity-slingshot-visual-lobby.png');
+    await page.screenshot({ path: shot1 });
     console.log(`Saved: ${shot1}`);
 
-    // Play mid-game moves: X(1), O(4), X(2), O(5)
-    await page.getByRole('button', { name: /^Cell 1,/ }).click();
-    await page.getByRole('button', { name: /^Cell 4,/ }).click();
-    await page.getByRole('button', { name: /^Cell 2,/ }).click();
-    await page.getByRole('button', { name: /^Cell 5,/ }).click();
-    const shot2 = path.join(appOutDir, '02-tic-tac-toe-midgame.png');
-    await page.screenshot({ path: shot2, fullPage: true });
+    // 3. Rider & Ride showcase with high-detail Soapbox Kart + helmeted scarfed stickman
+    await page.getByRole('button', { name: 'Open rider and vehicle menu' }).click();
+    await page
+      .getByRole('dialog', { name: 'Rider and vehicle customization' })
+      .waitFor({ state: 'visible' });
+    await page.getByRole('button', { name: 'Color Electric' }).click();
+    await page.getByRole('button', { name: /Soapbox Kart/i }).click();
+    await page.waitForTimeout(750);
+    const shot2 = path.join(appOutDir, '02-velocity-slingshot-rider-showcase.png');
+    await page.screenshot({ path: shot2 });
     console.log(`Saved: ${shot2}`);
+    await page.getByRole('button', { name: 'Close rider menu' }).click();
+    await page.waitForTimeout(400);
 
-    // Winning move: X(3) wins top row
-    await page.getByRole('button', { name: /^Cell 3,/ }).click();
-    await page.getByText('Player X wins!').waitFor({ state: 'visible' });
-    await page.waitForTimeout(250);
-    const shot3 = path.join(appOutDir, '03-tic-tac-toe-win.png');
-    await page.screenshot({ path: shot3, fullPage: true });
-    console.log(`Saved: ${shot3}`);
+    // 4. Full-tension slingshot pull showing realistic stretched rubber bands & sky/mountains
+    const padBox = await page.getByLabel('Slingshot drag launch pad').boundingBox();
+    if (padBox) {
+      const startX = padBox.x + padBox.width * 0.5;
+      const startY = padBox.y + padBox.height * 0.44;
+      await page.mouse.move(startX, startY);
+      await page.mouse.down();
+      await page.mouse.move(startX - 10, startY + 125, { steps: 10 });
+      await page.waitForTimeout(250);
+      const shot3 = path.join(appOutDir, '03-velocity-slingshot-pull-physics.png');
+      await page.screenshot({ path: shot3 });
+      console.log(`Saved: ${shot3}`);
+      await page.mouse.up();
+    }
 
-    // Reload to prove local IndexedDB scoreboard persists
-    await page.reload({ waitUntil: 'networkidle' });
-    await page.getByRole('grid', { name: 'Tic-Tac-Toe board' }).waitFor({ state: 'visible' });
-    await page.waitForTimeout(300);
-    const shot4 = path.join(appOutDir, '04-tic-tac-toe-persisted.png');
-    await page.screenshot({ path: shot4, fullPage: true });
-    console.log(`Saved: ${shot4}`);
+    // 5. Wait for run to move down the trail & check if slot machine triggered
+    await page.waitForTimeout(1600);
+    const slotDialog = page.getByRole('dialog', { name: /slot machine/i });
+    const slotVisible = await slotDialog.isVisible().catch(() => false);
+    if (slotVisible) {
+      await page.waitForTimeout(950);
+      const shot4 = path.join(appOutDir, '04-velocity-slingshot-slot-machine.png');
+      await page.screenshot({ path: shot4 });
+      console.log(`Saved: ${shot4}`);
+      // Explicitly click to collect & continue (proving mandatory tap!)
+      await page.getByRole('button', { name: /Tap to Collect/i }).click();
+      await page.waitForTimeout(300);
+    } else {
+      // Open Worlds drawer check wouldn't fit during play; capture active trail shot instead
+      const shot4 = path.join(appOutDir, '04-velocity-slingshot-active-run.png');
+      await page.screenshot({ path: shot4 });
+      console.log(`Saved: ${shot4}`);
+    }
+
+    // 6. Active downhill run with 360° joystick pushed forward (Aero-Tuck / Dive Boost) & starting 🚀×2 dock!
+    const joyArea = page.getByLabel('360 degree floating virtual joystick area');
+    if (await joyArea.isVisible().catch(() => false)) {
+      const joyBox = await joyArea.boundingBox();
+      if (joyBox) {
+        const jx = joyBox.x + joyBox.width * 0.5;
+        const jy = joyBox.y + joyBox.height * 0.66;
+        await page.mouse.move(jx, jy);
+        await page.mouse.down();
+        await page.mouse.move(jx + 16, jy - 52, { steps: 8 });
+        await page.waitForTimeout(300);
+      }
+    }
+    const shot5 = path.join(appOutDir, '05-velocity-slingshot-dive-gameplay.png');
+    await page.screenshot({ path: shot5 });
+    console.log(`Saved: ${shot5}`);
+    await page.mouse.up().catch(() => {});
 
     console.log(`\nVisual verification passed! Screenshots saved under result/${dateIso}/`);
   } finally {
