@@ -1,0 +1,35 @@
+# Project Knowledgebase & Visual Verification Results (kept local, ignored by Git)
+knowledgebase/
+result/
+
+# Dependencies & Build Outputs
+node_modules/
+dist/
+dist-ssr/
+coverage/
+*.tsbuildinfo
+
+# Local Environment & Secret Config Files
+.env
+.env.*
+!.env.example
+*.local
+.wrangler/
+
+# Editor & IDE Config Files
+.vscode/
+.idea/
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# OS & Logs
+.DS_Store
+Thumbs.db
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+*.log
