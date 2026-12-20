@@ -544,6 +544,30 @@ class VelocitySoundEngine {
       case 'crash':
         this.playTone(150, 34, 0.36, 'sawtooth', 0.18);
         break;
+      case 'speed-ring-enter':
+        // Bright ascending golden magic arpeggio + energy surge
+        this.playNoiseBurst('bandpass', 420, 2200, 1.5, 0.32, 0.18);
+        this.playTone(587.33, 880, 0.16, 'triangle', 0.14, 0);
+        this.playTone(739.99, 1174.66, 0.18, 'triangle', 0.14, 0.06);
+        this.playTone(880, 1479.98, 0.28, 'sine', 0.15, 0.12);
+        break;
+      case 'speed-ring-exit':
+        // Heavy Titan lock-break bass drop
+        this.playTone(220, 48, 0.34, 'sawtooth', 0.2);
+        this.playNoiseBurst('lowpass', 900, 140, 1.2, 0.26, 0.18);
+        break;
+      case 'speed-ring-end':
+        // Soft descending release tone
+        this.playTone(880, 440, 0.28, 'sine', 0.12);
+        this.playTone(659.25, 329.63, 0.24, 'triangle', 0.09, 0.08);
+        break;
+      case 'special-token':
+        // Grand heroic 4-note star fanfare chord
+        this.playTone(523.25, 1046.5, 0.36, 'triangle', 0.14, 0);
+        this.playTone(659.25, 1318.51, 0.38, 'triangle', 0.14, 0.07);
+        this.playTone(783.99, 1567.98, 0.42, 'sine', 0.15, 0.14);
+        this.playTone(1046.5, 2093.0, 0.5, 'sine', 0.16, 0.21);
+        break;
       case 'finish':
       case 'ski-jump-launch':
         this.playTone(523, 659, 0.16, 'triangle', 0.14);

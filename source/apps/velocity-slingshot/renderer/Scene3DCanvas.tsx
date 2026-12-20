@@ -7,7 +7,12 @@ import {
   sampleRelativeElevation,
   sampleRoadPathAt,
 } from '../engine/trackGenerator';
-import { PRELAUNCH_TARGET_Z, SCENE_BY_ID } from '../registries';
+import {
+  PRELAUNCH_TARGET_Z,
+  SCENE_BY_ID,
+  SUPER_TITAN_SCALE,
+  TITAN_SCALE,
+} from '../registries';
 import type {
   ActiveRunState,
   CourseTrack,
@@ -50,7 +55,7 @@ interface BurstParticle {
   maxLife: number;
 }
 
-const TRAIL_SAMPLES = 64;
+const TRAIL_SAMPLES = 76;
 const TRAIL_STEP_M = 3.0;
 const TRAIL_CROSS_VERTS = 7;
 const TERRAIN_CROSS_VERTS = 4;
@@ -98,6 +103,7 @@ function makeQuestionTexture(
 function buildEntityMesh(
   entity: TrackEntity,
   completedStunts: Set<string>,
+  completedSpecials: Set<string>,
   texSingle: THREE.CanvasTexture,
   texTriple: THREE.CanvasTexture,
 ): THREE.Object3D {
@@ -304,28 +310,148 @@ function buildEntityMesh(
       // Engineered timber & iron off-road kicker ramp with side trusses
       const len = entity.length ?? 10;
       const wid = entity.width ?? 3.0;
+      const isHighKick = Boolean(entity.highKick);
       const deck = new THREE.Mesh(
         new THREE.BoxGeometry(wid, 0.36, len),
-        new THREE.MeshStandardMaterial({ color: '#92400e', roughness: 0.72 }),
+        new THREE.MeshStandardMaterial({
+          color: isHighKick ? '#0e7490' : '#92400e',
+          roughness: isHighKick ? 0.45 : 0.72,
+          metalness: isHighKick ? 0.35 : 0.05,
+        }),
       );
-      deck.rotation.x = 0.2;
-      deck.position.y = 0.56;
+      deck.rotation.x = isHighKick ? 0.24 : 0.2;
+      deck.position.y = isHighKick ? 0.68 : 0.56;
       deck.castShadow = true;
       deck.receiveShadow = true;
       group.add(deck);
 
       const trussMat = new THREE.MeshStandardMaterial({ color: '#451a03', roughness: 0.85 });
       for (const sx of [-wid * 0.46, wid * 0.46]) {
-        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, 1.35, 0.28), trussMat);
-        leg.position.set(sx, 0.65, -len * 0.4);
+        const leg = new THREE.Mesh(new THREE.BoxGeometry(0.18, isHighKick ? 1.65 : 1.35, 0.28), trussMat);
+        leg.position.set(sx, isHighKick ? 0.8 : 0.65, -len * 0.4);
         group.add(leg);
+        if (isHighKick) {
+          const railStrip = new THREE.Mesh(
+            new THREE.BoxGeometry(0.16, 0.14, len),
+            new THREE.MeshBasicMaterial({ color: '#22d3ee' }),
+          );
+          railStrip.rotation.x = 0.24;
+          railStrip.position.set(sx, 0.88, 0);
+          group.add(railStrip);
+        }
       }
       const lip = new THREE.Mesh(
-        new THREE.BoxGeometry(wid + 0.1, 0.16, 0.55),
-        new THREE.MeshBasicMaterial({ color: '#facc15' }),
+        new THREE.BoxGeometry(wid + 0.14, isHighKick ? 0.22 : 0.16, 0.6),
+        new THREE.MeshBasicMaterial({ color: isHighKick ? '#22d3ee' : '#facc15' }),
       );
-      lip.position.set(0, 1.48, -len * 0.44);
+      lip.position.set(0, isHighKick ? 1.82 : 1.48, -len * 0.44);
       group.add(lip);
+      break;
+    }
+    case 'wall-hazard': {
+      // Reinforced concrete/steel barrier wall with high-contrast warning stripes & top beacons
+      const wid = entity.width ?? 5.5;
+      const wallH = entity.wallHeight ?? 2.2;
+      const slab = new THREE.Mesh(
+        new THREE.BoxGeometry(wid, wallH, 1.15),
+        new THREE.MeshStandardMaterial({
+          color: '#1e293b',
+          roughness: 0.72,
+          metalness: 0.35,
+        }),
+      );
+      slab.position.y = wallH * 0.5;
+      slab.castShadow = true;
+      slab.receiveShadow = true;
+      group.add(slab);
+
+      const cap = new THREE.Mesh(
+        new THREE.BoxGeometry(wid + 0.18, 0.26, 1.34),
+        new THREE.MeshStandardMaterial({ color: '#475569', metalness: 0.75, roughness: 0.3 }),
+      );
+      cap.position.y = wallH + 0.08;
+      cap.castShadow = true;
+      group.add(cap);
+
+      // Alternating bold yellow/red hazard stripe blocks across the rider-facing (+z) face
+      const stripeCount = Math.max(4, Math.floor(wid / 0.85));
+      const stripeW = (wid - 0.2) / stripeCount;
+      const yellowMat = new THREE.MeshBasicMaterial({ color: '#facc15' });
+      const redMat = new THREE.MeshBasicMaterial({ color: '#ef4444' });
+      for (let i = 0; i < stripeCount; i += 1) {
+        const sx = -wid * 0.5 + 0.1 + (i + 0.5) * stripeW;
+        const stripe = new THREE.Mesh(
+          new THREE.BoxGeometry(stripeW * 0.92, 0.52, 0.08),
+          i % 2 === 0 ? yellowMat : redMat,
+        );
+        stripe.position.set(sx, wallH * 0.54, 0.6);
+        group.add(stripe);
+      }
+
+      // Vertical steel buttresses & glowing red top beacons
+      const buttressMat = new THREE.MeshStandardMaterial({
+        color: '#334155',
+        metalness: 0.65,
+        roughness: 0.35,
+      });
+      const beaconMat = new THREE.MeshBasicMaterial({ color: '#ff3b5c' });
+      for (const bx of [-wid * 0.42, 0, wid * 0.42]) {
+        const post = new THREE.Mesh(new THREE.BoxGeometry(0.24, wallH + 0.2, 1.38), buttressMat);
+        post.position.set(bx, wallH * 0.5, 0);
+        group.add(post);
+        const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.18, 10, 8), beaconMat);
+        beacon.position.set(bx, wallH + 0.38, 0);
+        group.add(beacon);
+      }
+      break;
+    }
+    case 'rolling-stone': {
+      // Oncoming giant jagged boulder with ember crack bands & ground warning halo
+      const radius = Math.max(0.9, (entity.width ?? 2.2) * 0.5);
+      const warning = new THREE.Mesh(
+        new THREE.TorusGeometry(radius + 0.1, 0.085, 8, 22),
+        new THREE.MeshBasicMaterial({ color: '#f97316' }),
+      );
+      warning.rotation.x = Math.PI / 2;
+      warning.position.y = 0.12;
+      group.add(warning);
+
+      const boulderSpin = new THREE.Group();
+      boulderSpin.position.y = radius;
+      const stoneMat = new THREE.MeshStandardMaterial({
+        color: '#57534e',
+        roughness: 0.88,
+        metalness: 0.12,
+      });
+      const core = new THREE.Mesh(new THREE.DodecahedronGeometry(radius * 0.98, 1), stoneMat);
+      core.castShadow = true;
+      core.receiveShadow = true;
+      boulderSpin.add(core);
+
+      // Jagged protruding stone chunks so rolling spin reads sharply
+      const chunkMat = new THREE.MeshStandardMaterial({ color: '#44403c', roughness: 0.92 });
+      const offsets: Array<[number, number, number]> = [
+        [radius * 0.65, radius * 0.25, 0],
+        [-radius * 0.62, -radius * 0.2, radius * 0.22],
+        [0, radius * 0.58, -radius * 0.48],
+        [0.18, -radius * 0.55, radius * 0.45],
+      ];
+      for (const [ox, oy, oz] of offsets) {
+        const chunk = new THREE.Mesh(new THREE.DodecahedronGeometry(radius * 0.36, 0), chunkMat);
+        chunk.position.set(ox, oy, oz);
+        chunk.castShadow = true;
+        boulderSpin.add(chunk);
+      }
+
+      // Glowing amber/ember crack bands encircling the boulder
+      const bandMat = new THREE.MeshBasicMaterial({ color: '#fb923c' });
+      const bandA = new THREE.Mesh(new THREE.TorusGeometry(radius * 0.95, 0.055, 6, 18), bandMat);
+      const bandB = bandA.clone();
+      bandB.rotation.y = Math.PI / 2;
+      boulderSpin.add(bandA, bandB);
+
+      group.add(boulderSpin);
+      group.userData.boulderSpin = boulderSpin;
       break;
     }
     case 'friction-patch': {
@@ -439,6 +565,111 @@ function buildEntityMesh(
       );
       veil.position.set(0, 4.0, 0);
       group.add(archBeam, veil);
+      break;
+    }
+    case 'speed-ring': {
+      // Hovering golden Yellow Magic Ring portal (100 / 200 / 300+ km/h challenge)
+      const tier = entity.ringTier ?? 1;
+      const ringMat = new THREE.MeshStandardMaterial({
+        color: '#facc15',
+        emissive: '#f59e0b',
+        emissiveIntensity: 0.9,
+        metalness: 0.75,
+        roughness: 0.16,
+      });
+      const mainRing = new THREE.Mesh(new THREE.TorusGeometry(2.35, 0.22, 12, 36), ringMat);
+      mainRing.position.y = 2.4;
+      group.add(mainRing);
+
+      const outerAura = new THREE.Mesh(
+        new THREE.TorusGeometry(2.72, 0.085, 8, 32),
+        new THREE.MeshBasicMaterial({
+          color: '#f59e0b',
+          transparent: true,
+          opacity: 0.72,
+        }),
+      );
+      outerAura.position.y = 2.4;
+      group.add(outerAura);
+
+      const magicHalo = new THREE.Mesh(
+        new THREE.TorusGeometry(1.9, 0.1, 8, 28),
+        new THREE.MeshBasicMaterial({
+          color: '#fef08a',
+          transparent: true,
+          opacity: 0.88,
+        }),
+      );
+      magicHalo.position.y = 2.4;
+      group.add(magicHalo);
+
+      const portalDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(1.88, 28),
+        new THREE.MeshBasicMaterial({
+          color: '#fde047',
+          transparent: true,
+          opacity: 0.14,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        }),
+      );
+      portalDisc.position.y = 2.4;
+      group.add(portalDisc);
+
+      // Tier crystal gems along the top rim (1 / 2 / 3 gems)
+      const gemMat = new THREE.MeshBasicMaterial({
+        color: tier === 3 ? '#f472b6' : tier === 2 ? '#fb923c' : '#fef08a',
+      });
+      for (let g = 0; g < tier; g += 1) {
+        const angle = Math.PI * 0.5 + (g - (tier - 1) * 0.5) * 0.42;
+        const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), gemMat);
+        gem.position.set(Math.cos(angle) * 2.55, 2.4 + Math.sin(angle) * 2.55, 0);
+        group.add(gem);
+      }
+
+      group.userData.magicHalo = magicHalo;
+      break;
+    }
+    case 'special-action-token': {
+      // Radiant Star-Emblem Special Action Token colored by ring stage (1 / 2 / 3)
+      const tier = entity.specialTier ?? 1;
+      const done = Boolean(entity.specialTokenId && completedSpecials.has(entity.specialTokenId));
+      const baseColor = tier === 3 ? '#f472b6' : tier === 2 ? '#fb923c' : '#facc15';
+      const core = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.82, 0),
+        new THREE.MeshStandardMaterial({
+          color: '#fde047',
+          emissive: baseColor,
+          emissiveIntensity: done ? 0.6 : 1.15,
+          metalness: 0.78,
+          roughness: 0.12,
+          transparent: done,
+          opacity: done ? 0.78 : 1.0,
+        }),
+      );
+      core.position.y = 1.35;
+      core.castShadow = true;
+
+      const specialSpin = new THREE.Group();
+      specialSpin.position.y = 1.35;
+      const ringA = new THREE.Mesh(
+        new THREE.TorusGeometry(1.24, 0.085, 8, 28),
+        new THREE.MeshBasicMaterial({ color: baseColor }),
+      );
+      const ringB = new THREE.Mesh(
+        new THREE.TorusGeometry(1.24, 0.08, 8, 28),
+        new THREE.MeshBasicMaterial({ color: '#fef08a' }),
+      );
+      ringB.rotation.y = Math.PI / 2;
+      const sparkle = new THREE.Mesh(
+        new THREE.OctahedronGeometry(0.24, 0),
+        new THREE.MeshBasicMaterial({ color: '#ffffff' }),
+      );
+      sparkle.position.set(1.24, 0, 0);
+      specialSpin.add(ringA, ringB, sparkle);
+
+      group.add(core, specialSpin);
+      group.userData.specialSpin = specialSpin;
       break;
     }
   }
@@ -756,7 +987,7 @@ export function Scene3DCanvas({
       60,
       (host.clientWidth || 390) / (host.clientHeight || 780),
       0.5,
-      320,
+      380,
     );
     camera.position.set(0, 5.8, 11.5);
 
@@ -916,8 +1147,17 @@ export function Scene3DCanvas({
     finishArch.add(pillarL, pillarR, crossBar);
     scene.add(finishArch);
 
+    const BRIDGE_ROWS = 24;
+    const BRIDGE_PILLARS = 5;
+    interface BridgeRenderRig {
+      group: THREE.Group;
+      deckGeo: THREE.BufferGeometry;
+      railLGeo: THREE.BufferGeometry;
+      railRGeo: THREE.BufferGeometry;
+      pillars: THREE.Mesh[];
+    }
     const entityMeshes = new Map<string, THREE.Object3D>();
-    const bridgeMeshes = new Map<string, THREE.Group>();
+    const bridgeMeshes = new Map<string, BridgeRenderRig>();
     const particles: BurstParticle[] = [];
     const particleGeo = new THREE.BoxGeometry(0.22, 0.22, 0.22);
 
@@ -1129,6 +1369,24 @@ export function Scene3DCanvas({
         case 'ski-jump-launch':
           spawnBurst('#34d399', 24, ev.x, ev.y, 0, 14);
           break;
+        case 'speed-ring-enter':
+          spawnBurst('#facc15', 28, ev.x, ev.y + 1.4, 0, 15);
+          spawnBurst('#fef08a', 14, ev.x, ev.y + 1.8, 0, 12);
+          shakeMag = Math.max(shakeMag, 0.5);
+          break;
+        case 'speed-ring-exit':
+          spawnBurst('#f43f5e', 22, ev.x, ev.y + 1.2, 0, 14);
+          spawnBurst('#facc15', 14, ev.x, ev.y + 1.2, 0, 11);
+          shakeMag = Math.max(shakeMag, 0.55);
+          break;
+        case 'speed-ring-end':
+          spawnBurst('#fde047', 16, ev.x, ev.y + 1.2, 0, 10);
+          break;
+        case 'special-token':
+          spawnBurst('#fde047', 30, ev.x, ev.y + 1.3, 0, 16);
+          spawnBurst('#f472b6', 16, ev.x, ev.y + 1.5, 0, 14);
+          shakeMag = Math.max(shakeMag, 0.6);
+          break;
       }
     };
 
@@ -1188,6 +1446,48 @@ export function Scene3DCanvas({
           state.y,
           0.6,
           4.5,
+        );
+      }
+
+      // Golden speed-ring rush particles around the rider
+      if (
+        !propsRef.current.paused &&
+        state.phase === 'running' &&
+        state.speedRingTier > 0 &&
+        Math.random() < (state.pitchVisual > 0.2 ? 0.72 : 0.35)
+      ) {
+        spawnBurst(
+          Math.random() < 0.5 ? '#facc15' : '#fef08a',
+          1,
+          state.x + (Math.random() - 0.5) * 2.2,
+          state.y + 0.4 + Math.random() * 1.4,
+          -0.6,
+          6.5,
+        );
+      }
+
+      // Radiant starburst particles around the rider during Special Action slow-mo
+      if (
+        !propsRef.current.paused &&
+        state.phase === 'stunt-slowmo' &&
+        state.activeSpecialActionTier > 0 &&
+        Math.random() < 0.75
+      ) {
+        const burstColor =
+          state.activeSpecialActionTier >= 3
+            ? Math.random() < 0.5
+              ? '#fde047'
+              : '#f472b6'
+            : Math.random() < 0.6
+              ? '#facc15'
+              : '#fef08a';
+        spawnBurst(
+          burstColor,
+          2,
+          state.x + (Math.random() - 0.5) * 1.8,
+          state.y + 1.0 + Math.random() * 1.6,
+          (Math.random() - 0.5) * 1.4,
+          9.5,
         );
       }
 
@@ -1358,24 +1658,25 @@ export function Scene3DCanvas({
         finishArch.visible = false;
       }
 
-      // Multi-height cliffside trestle platforms & sky-decks with vertical support pillars (IMP-8)
+      // Multi-height curving & sloping ribbon trestle platforms & sky-decks (IMP-8)
       const activeBridgeIds = new Set<string>();
       for (const b of track.bridges) {
         const dzStart = b.startZ - state.z;
         const dzEnd = b.endZ - state.z;
         if (dzEnd < -15 || dzStart > 180) continue;
         activeBridgeIds.add(b.id);
-        let group = bridgeMeshes.get(b.id);
-        if (!group) {
-          group = new THREE.Group();
-          const bLen = b.endZ - b.startZ;
+        let rig = bridgeMeshes.get(b.id);
+        if (!rig) {
+          const group = new THREE.Group();
           const isSky = b.tier === 2;
+          const deckGeo = buildRibbonGeometry(BRIDGE_ROWS, 4);
           const deck = new THREE.Mesh(
-            new THREE.BoxGeometry(b.halfWidth * 2, 0.38, bLen),
+            deckGeo,
             new THREE.MeshStandardMaterial({
               color: b.deckColor ?? (isSky ? '#d97706' : '#92400e'),
               roughness: isSky ? 0.35 : 0.72,
               metalness: isSky ? 0.45 : 0.08,
+              side: THREE.DoubleSide,
             }),
           );
           deck.castShadow = true;
@@ -1384,44 +1685,81 @@ export function Scene3DCanvas({
 
           const railMat = new THREE.MeshBasicMaterial({
             color: isSky ? '#fde047' : '#38bdf8',
+            side: THREE.DoubleSide,
           });
-          for (const sx of [-b.halfWidth + 0.08, b.halfWidth - 0.08]) {
-            const rail = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.12, bLen), railMat);
-            rail.position.set(sx, 0.22, 0);
-            group.add(rail);
-          }
+          const railLGeo = buildRibbonGeometry(BRIDGE_ROWS, 2);
+          const railRGeo = buildRibbonGeometry(BRIDGE_ROWS, 2);
+          const railL = new THREE.Mesh(railLGeo, railMat);
+          const railR = new THREE.Mesh(railRGeo, railMat);
+          group.add(railL, railR);
 
           const pillarMat = new THREE.MeshStandardMaterial({
             color: isSky ? '#334155' : '#573620',
             roughness: 0.8,
           });
-          const pillarCount = Math.max(2, Math.floor(bLen / 28));
-          for (let pi = 0; pi <= pillarCount; pi += 1) {
-            const pz = -bLen * 0.48 + (pi / pillarCount) * bLen * 0.96;
+          const pillars: THREE.Mesh[] = [];
+          for (let pi = 0; pi < BRIDGE_PILLARS; pi += 1) {
             const pillar = new THREE.Mesh(
-              new THREE.BoxGeometry(0.32, b.elevation, 0.32),
+              new THREE.BoxGeometry(0.34, b.elevation, 0.34),
               pillarMat,
             );
-            pillar.position.set(0, -b.elevation * 0.5, pz);
+            pillar.castShadow = true;
+            pillars.push(pillar);
             group.add(pillar);
           }
 
-          bridgeMeshes.set(b.id, group);
+          rig = { group, deckGeo, railLGeo, railRGeo, pillars };
+          bridgeMeshes.set(b.id, rig);
           scene.add(group);
         }
-        const midZ = (b.startZ + b.endZ) * 0.5;
-        const rp = sampleRoadPathAt(track, midZ);
-        group.position.set(
-          rp.centerX - riderCenterX + b.centerX,
-          sampleRelativeElevation(track, midZ, Math.max(0, state.z)) + b.elevation - 0.18,
-          state.z - midZ,
-        );
-        group.rotation.y = -Math.atan(rp.dxDz);
+
+        const deckPos = rig.deckGeo.attributes.position as THREE.BufferAttribute;
+        const railLPos = rig.railLGeo.attributes.position as THREE.BufferAttribute;
+        const railRPos = rig.railRGeo.attributes.position as THREE.BufferAttribute;
+        const bLen = b.endZ - b.startZ;
+        const refZ = Math.max(0, state.z);
+        const cols = [-b.halfWidth, -b.halfWidth * 0.33, b.halfWidth * 0.33, b.halfWidth];
+
+        for (let r = 0; r < BRIDGE_ROWS; r += 1) {
+          const frac = r / (BRIDGE_ROWS - 1);
+          const pz = b.startZ + frac * bLen;
+          const rp = sampleRoadPathAt(track, pz);
+          const elev = sampleRelativeElevation(track, pz, refZ);
+          const cx = rp.centerX - riderCenterX + b.centerX;
+          const yTop = elev + b.elevation;
+          const rz = state.z - pz;
+
+          for (let c = 0; c < 4; c += 1) {
+            deckPos.setXYZ(r * 4 + c, cx + cols[c], yTop, rz);
+          }
+
+          railLPos.setXYZ(r * 2, cx - b.halfWidth + 0.04, yTop, rz);
+          railLPos.setXYZ(r * 2 + 1, cx - b.halfWidth + 0.04, yTop + 0.32, rz);
+          railRPos.setXYZ(r * 2, cx + b.halfWidth - 0.04, yTop, rz);
+          railRPos.setXYZ(r * 2 + 1, cx + b.halfWidth - 0.04, yTop + 0.32, rz);
+        }
+
+        deckPos.needsUpdate = true;
+        rig.deckGeo.computeVertexNormals();
+        railLPos.needsUpdate = true;
+        railRPos.needsUpdate = true;
+
+        for (let pi = 0; pi < rig.pillars.length; pi += 1) {
+          const frac = 0.04 + (pi / Math.max(1, rig.pillars.length - 1)) * 0.92;
+          const pz = b.startZ + frac * bLen;
+          const rp = sampleRoadPathAt(track, pz);
+          const elev = sampleRelativeElevation(track, pz, refZ);
+          rig.pillars[pi].position.set(
+            rp.centerX - riderCenterX + b.centerX,
+            elev + b.elevation * 0.5,
+            state.z - pz,
+          );
+        }
       }
-      for (const [id, group] of bridgeMeshes) {
+      for (const [id, rig] of bridgeMeshes) {
         if (!activeBridgeIds.has(id)) {
-          scene.remove(group);
-          group.traverse((child) => {
+          scene.remove(rig.group);
+          rig.group.traverse((child) => {
             if (child instanceof THREE.Mesh) {
               child.geometry.dispose();
               if (Array.isArray(child.material)) {
@@ -1437,18 +1775,19 @@ export function Scene3DCanvas({
 
       // Track entities aligned to curving trail & local slope
       const completedStunts = new Set(state.completedStuntIds);
+      const completedSpecials = new Set(state.completedSpecialTokenIds);
       const visibleIds = new Set<string>();
       const cryoActive = state.cryoTimer > 0;
       const superCryo = state.superCryo;
       for (const entity of track.entities) {
         if (entity.consumed && !entity.flung) continue;
         const dz = entity.z - state.z;
-        if (dz < -14 || dz > 170) continue;
+        if (dz < -14 || dz > 210) continue;
 
         visibleIds.add(entity.id);
         let obj = entityMeshes.get(entity.id);
         if (!obj) {
-          obj = buildEntityMesh(entity, completedStunts, texSingle, texTriple);
+          obj = buildEntityMesh(entity, completedStunts, completedSpecials, texSingle, texTriple);
           entityMeshes.set(entity.id, obj);
           scene.add(obj);
         }
@@ -1472,12 +1811,42 @@ export function Scene3DCanvas({
             obj.rotation.order = 'YXZ';
             obj.rotation.y = -Math.atan(rp.dxDz);
             obj.rotation.x = Math.atan2(aheadElev - behindElev, 6);
+          } else if (entity.kind === 'wall-hazard') {
+            obj.rotation.order = 'YXZ';
+            obj.rotation.y = -Math.atan(rp.dxDz);
+          } else if (entity.kind === 'rolling-stone') {
+            obj.rotation.order = 'YXZ';
+            obj.rotation.y = -Math.atan(rp.dxDz);
+            const boulderSpin = obj.userData.boulderSpin as THREE.Object3D | undefined;
+            if (boulderSpin) {
+              boulderSpin.rotation.x = entity.rollAngle ?? 0;
+            }
+            if (entity.rollActive && dz > 0 && dz < 65 && Math.random() < 0.22) {
+              spawnBurst('#a8a29e', 1, worldRelX + (Math.random() - 0.5) * 1.1, relY + 0.15, -dz + 0.6, 3.5);
+            }
           } else if (entity.kind === 'mystery-single' || entity.kind === 'mystery-triple') {
             obj.rotation.y += rawDt * (entity.kind === 'mystery-triple' ? 2.6 : 1.7);
             obj.position.y += Math.sin(now * 0.005 + entity.z) * 0.16;
           } else if (entity.kind === 'stunt-token') {
             obj.rotation.y += rawDt * 2.4;
             obj.position.y += Math.sin(now * 0.006 + entity.z) * 0.22;
+          } else if (entity.kind === 'speed-ring') {
+            obj.rotation.order = 'YXZ';
+            obj.rotation.y = -Math.atan(rp.dxDz);
+            const pulse = 1 + Math.sin(now * 0.007 + entity.z) * 0.045;
+            obj.scale.setScalar(pulse);
+            const magicHalo = obj.userData.magicHalo as THREE.Object3D | undefined;
+            if (magicHalo) {
+              magicHalo.rotation.z += rawDt * (2.6 + (entity.ringTier ?? 1) * 0.8);
+            }
+          } else if (entity.kind === 'special-action-token') {
+            obj.rotation.y += rawDt * 2.8;
+            obj.position.y += Math.sin(now * 0.0075 + entity.z) * 0.26;
+            const specialSpin = obj.userData.specialSpin as THREE.Object3D | undefined;
+            if (specialSpin) {
+              specialSpin.rotation.x += rawDt * 2.4;
+              specialSpin.rotation.z += rawDt * 1.9;
+            }
           }
         }
       }
@@ -1628,7 +1997,11 @@ export function Scene3DCanvas({
       dirLight.target.position.copy(riderRoot.position);
 
       // Rider lean, Giant Titan scaling, tornado spin, and all 10 slow-mo stunt acrobatics (IMP-9)
-      const targetScale = state.superTitan ? 2.25 : state.titanTimer > 0 ? 1.75 : 1.0;
+      const targetScale = state.superTitan
+        ? SUPER_TITAN_SCALE
+        : state.titanTimer > 0
+          ? TITAN_SCALE
+          : 1.0;
       const nextScale = riderSpinGroup.scale.x + (targetScale - riderSpinGroup.scale.x) * Math.min(1, rawDt * 8);
       riderSpinGroup.scale.setScalar(nextScale);
 
@@ -1824,7 +2197,7 @@ export function Scene3DCanvas({
       // Giant Titan Mode ring & seismic ground slam ripple (NP4)
       vfx.titanRing.visible = state.titanTimer > 0;
       if (vfx.titanRing.visible) {
-        vfx.titanRing.scale.setScalar((state.superTitan ? 1.6 : 1.2) + Math.sin(now * 0.015) * 0.08);
+        vfx.titanRing.scale.setScalar((state.superTitan ? 1.95 : 1.5) + Math.sin(now * 0.015) * 0.08);
       }
       if (titanSlamAnim > 0) {
         titanSlamAnim = Math.max(0, titanSlamAnim - rawDt);
@@ -1917,9 +2290,10 @@ export function Scene3DCanvas({
       } else {
         const targetFov =
           58 +
-          Math.min(22, state.speed * 0.52) +
-          (state.rocketTimer > 0 ? 7 : 0) +
-          (anySuperActive ? 4 : 0);
+          Math.min(30, state.speed * 0.34) +
+          (state.rocketTimer > 0 ? 6 : 0) +
+          (state.speedRingTier > 0 ? 4 : 0) +
+          (anySuperActive ? 3 : 0);
         if (Math.abs(camera.fov - targetFov) > 0.2) {
           camera.fov += (targetFov - camera.fov) * 0.1;
           camera.updateProjectionMatrix();

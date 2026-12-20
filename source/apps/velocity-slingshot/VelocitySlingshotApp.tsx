@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type PointerEvent } from 'react';
-import { Play, RotateCcw, Trophy } from 'lucide-react';
+import { ArrowRight, Play, RotateCcw, Trophy } from 'lucide-react';
 import type { MiniAppProps } from '@main/core/registry/types';
 import { soundEngine } from './audio/soundEngine';
 import { FloatingJoystick } from './components/FloatingJoystick';
@@ -20,6 +20,7 @@ import {
   createInitialPreferences,
   createInitialProgress,
   evaluateDualUnlock,
+  getNextLevelCourse,
   getUnlockedEndlessSceneIds,
   spinMysteryBox,
 } from './engine/powerUpsAndProgression';
@@ -28,6 +29,7 @@ import { LEVEL_DISTANCE_M, SCENES, SCENE_BY_ID } from './registries';
 import { Scene3DCanvas } from './renderer/Scene3DCanvas';
 import {
   makeCourseKey,
+  makeSpecialTokenId,
   type ActiveRunState,
   type CourseTrack,
   type DifficultyId,
@@ -38,6 +40,7 @@ import {
   type SceneId,
   type SlingshotPreferencesData,
   type SlingshotProgressData,
+  type SpeedRingTier,
   type StickmanColorId,
   type VehicleId,
 } from './types';
@@ -90,6 +93,9 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
       if (savedProgress) {
         setProgress(savedProgress);
         runStateRef.current.completedStuntIds = [...savedProgress.collectedStuntIds];
+        runStateRef.current.completedSpecialTokenIds = [
+          ...(savedProgress.collectedSpecialTokenIds ?? []),
+        ];
       }
       if (savedPrefs) setPrefs(savedPrefs);
     });
@@ -146,6 +152,7 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
         targetMode === 'endless' ? SCENES[0].id : sceneId,
         difficultyId,
         progress.collectedStuntIds,
+        progress.collectedSpecialTokenIds ?? [],
       );
       runStateRef.current = nextState;
       inputRef.current = { steerX: 0, pitchY: 0 };
@@ -201,6 +208,12 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
       collectedStuntIds: Array.from(
         new Set([...progress.collectedStuntIds, ...hudSnapshot.completedStuntIds]),
       ),
+      collectedSpecialTokenIds: Array.from(
+        new Set([
+          ...(progress.collectedSpecialTokenIds ?? []),
+          ...hudSnapshot.completedSpecialTokenIds,
+        ]),
+      ),
     };
 
     if (hudSnapshot.mode === 'level' && phase === 'finished') {
@@ -232,6 +245,7 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
     hudSnapshot.score,
     hudSnapshot.z,
     hudSnapshot.completedStuntIds,
+    hudSnapshot.completedSpecialTokenIds,
     progress,
     selectedScene,
     selectedDifficulty,
@@ -365,6 +379,12 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
     hudSnapshot.phase === 'finished' ||
     hudSnapshot.phase === 'crashed' ||
     hudSnapshot.phase === 'stalled';
+  const nextLevelCourse =
+    hudSnapshot.mode === 'level' && hudSnapshot.phase === 'finished'
+      ? getNextLevelCourse(selectedScene, selectedDifficulty, progress)
+      : null;
+  const activeSpecialTier =
+    hudSnapshot.phase === 'stunt-slowmo' ? hudSnapshot.activeSpecialActionTier : 0;
 
   const activeTrack = trackRef.current;
   const checkpointZs = activeTrack.entities
@@ -442,6 +462,22 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
           {/* Active Gameplay HUD (hidden during idle pre-start lobby, appears instantly on launch!) */}
           {!isPrelaunch && (
             <>
+              {/* Golden Screen-Edge Glow during Special Action slow-mo cutaway */}
+              {activeSpecialTier > 0 && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 z-[25] animate-pulse ring-4 ring-inset ring-yellow-300/90"
+                  style={{
+                    boxShadow:
+                      activeSpecialTier >= 3
+                        ? 'inset 0 0 88px 26px rgba(250, 204, 21, 0.85), inset 0 0 28px 6px rgba(254, 240, 138, 0.95)'
+                        : activeSpecialTier === 2
+                          ? 'inset 0 0 68px 20px rgba(250, 204, 21, 0.72), inset 0 0 22px 4px rgba(254, 240, 138, 0.85)'
+                          : 'inset 0 0 50px 14px rgba(250, 204, 21, 0.58), inset 0 0 16px 3px rgba(254, 240, 138, 0.75)',
+                  }}
+                />
+              )}
+
               <SlingshotHud
                 snapshot={hudSnapshot}
                 totalDistanceM={mode === 'level' ? LEVEL_DISTANCE_M : null}
@@ -498,8 +534,8 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
 
           {/* Pause Modal */}
           {paused && !settingsOpen && !isGameEnded && (
-            <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/75 p-5 backdrop-blur-sm">
-              <div className="w-full max-w-[260px] rounded-3xl border border-white/15 bg-slate-900 p-5 text-center shadow-2xl">
+            <div className="absolute inset-0 z-40 flex items-center justify-center overflow-hidden bg-slate-950/75 p-3 backdrop-blur-sm sm:p-5">
+              <div className="max-h-full w-full max-w-[260px] overflow-y-auto overscroll-contain rounded-3xl border border-white/15 bg-slate-900 p-5 text-center shadow-2xl">
                 <h2 className="text-lg font-black">Paused</h2>
                 <p className="mt-1 text-xs text-slate-400">
                   {(hudSnapshot.z / 1000).toFixed(2)} km •{' '}
@@ -538,8 +574,8 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
 
           {/* Run Summary Modal (Finish / Crash / Stall) */}
           {isGameEnded && (
-            <div className="absolute inset-0 z-40 flex items-center justify-center bg-slate-950/80 p-5 backdrop-blur-sm">
-              <div className="w-full max-w-[290px] rounded-3xl border border-white/15 bg-slate-900 p-5 text-center shadow-2xl">
+            <div className="absolute inset-0 z-40 flex items-center justify-center overflow-hidden bg-slate-950/80 p-3 backdrop-blur-sm sm:p-5">
+              <div className="max-h-full w-full max-w-[290px] overflow-y-auto overscroll-contain rounded-3xl border border-white/15 bg-slate-900 p-5 text-center shadow-2xl">
                 <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-white/10 text-2xl">
                   {hudSnapshot.phase === 'finished' ? (
                     <Trophy className="h-6 w-6 text-amber-300" />
@@ -554,7 +590,11 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
                     ? '5 KM CLEARED!'
                     : hudSnapshot.crashReason === 'stall'
                       ? 'STALLED AT 0 KM/H'
-                      : 'WIPEOUT!'}
+                      : hudSnapshot.crashReason === 'wall'
+                        ? 'HIT BARRIER WALL!'
+                        : hudSnapshot.crashReason === 'rolling-stone'
+                          ? 'CRUSHED BY BOULDER!'
+                          : 'WIPEOUT!'}
                 </h2>
 
                 <div className="mt-3 grid grid-cols-2 gap-2 text-xs">
@@ -567,6 +607,55 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
                     <p className="font-mono font-black text-cyan-300">{hudSnapshot.score}</p>
                   </div>
                 </div>
+
+                {hudSnapshot.mode === 'level' ? (
+                  <div className="mt-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-2.5 py-2 text-center">
+                    <div className="flex items-center justify-center gap-2 text-lg leading-none">
+                      {([1, 2, 3] as SpeedRingTier[]).map((tier) => {
+                        const tokenId = makeSpecialTokenId(selectedScene, tier);
+                        const unlocked =
+                          (progress.collectedSpecialTokenIds ?? []).includes(tokenId) ||
+                          hudSnapshot.completedSpecialTokenIds.includes(tokenId);
+                        return (
+                          <span
+                            key={tier}
+                            title={`Ring ${tier} Special Star`}
+                            className={
+                              unlocked
+                                ? 'text-amber-300 drop-shadow-[0_0_8px_rgba(251,191,36,0.9)]'
+                                : 'text-slate-600'
+                            }
+                          >
+                            ★
+                          </span>
+                        );
+                      })}
+                    </div>
+                    <p className="mt-1 text-[10px] font-bold text-amber-200">
+                      {SCENE_BY_ID[selectedScene].name} Stars
+                      {hudSnapshot.runSpecialStars > 0
+                        ? ` • +${hudSnapshot.runSpecialStars} ★ this run`
+                        : ''}
+                    </p>
+                  </div>
+                ) : (
+                  <div className="mt-2 rounded-xl border border-amber-400/35 bg-amber-500/10 px-2.5 py-2 text-[10px]">
+                    <p className="font-black text-amber-300">
+                      ★ {hudSnapshot.runSpecialStars} Special Stars
+                    </p>
+                    <div className="mt-1 grid grid-cols-3 gap-1 font-mono font-bold text-amber-100">
+                      <div className="rounded-lg bg-slate-950/50 py-1">
+                        1st: {hudSnapshot.runSpecialTierCounts[1]}
+                      </div>
+                      <div className="rounded-lg bg-slate-950/50 py-1">
+                        2nd: {hudSnapshot.runSpecialTierCounts[2]}
+                      </div>
+                      <div className="rounded-lg bg-slate-950/50 py-1">
+                        3rd: {hudSnapshot.runSpecialTierCounts[3]}
+                      </div>
+                    </div>
+                  </div>
+                )}
 
                 {hudSnapshot.phase === 'finished' && (
                   <p className="mt-2 rounded-xl bg-emerald-500/20 px-2 py-1 text-[11px] font-bold text-emerald-200">
@@ -585,17 +674,41 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
                 )}
 
                 <div className="mt-4 space-y-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      loadTrailhead(mode, selectedScene, selectedDifficulty);
-                      setPrelaunchDrawer('none');
-                    }}
-                    className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-emerald-400 py-2.5 text-sm font-black text-slate-950"
-                  >
-                    <RotateCcw className="h-4 w-4" />
-                    Play Again
-                  </button>
+                  {nextLevelCourse ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        loadTrailhead(
+                          'level',
+                          nextLevelCourse.sceneId,
+                          nextLevelCourse.difficultyId,
+                        );
+                        setPrelaunchDrawer('none');
+                      }}
+                      className="flex w-full flex-col items-center justify-center rounded-2xl bg-gradient-to-r from-amber-300 via-yellow-300 to-emerald-400 py-2.5 text-slate-950 shadow-lg transition active:scale-95"
+                    >
+                      <span className="flex items-center gap-1.5 text-sm font-black">
+                        Next Level
+                        <ArrowRight className="h-4 w-4" />
+                      </span>
+                      <span className="text-[10px] font-bold opacity-85">
+                        {SCENE_BY_ID[nextLevelCourse.sceneId].name} •{' '}
+                        {nextLevelCourse.difficultyId.toUpperCase()}
+                      </span>
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        loadTrailhead(mode, selectedScene, selectedDifficulty);
+                        setPrelaunchDrawer('none');
+                      }}
+                      className="flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-cyan-400 to-emerald-400 py-2.5 text-sm font-black text-slate-950"
+                    >
+                      <RotateCcw className="h-4 w-4" />
+                      Play Again
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => {

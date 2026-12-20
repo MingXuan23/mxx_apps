@@ -10,11 +10,13 @@ import {
 } from '../registries';
 import {
   makeCourseKey,
+  makeSpecialTokenId,
   type DifficultyId,
   type GameMode,
   type SceneId,
   type SlingshotPreferencesData,
   type SlingshotProgressData,
+  type SpeedRingTier,
   type StickmanColorId,
   type VehicleId,
 } from '../types';
@@ -157,9 +159,9 @@ export function PrelaunchMenus({
         <div
           role="dialog"
           aria-label="Rider and vehicle customization"
-          className="absolute inset-x-0 bottom-0 z-30 flex max-h-[52%] flex-col rounded-t-3xl border-t border-white/20 bg-slate-950/88 p-4 text-white shadow-2xl backdrop-blur-xl"
+          className="absolute inset-x-0 bottom-0 z-30 flex max-h-[62%] flex-col rounded-t-3xl border-t border-white/20 bg-slate-950/88 p-4 text-white shadow-2xl backdrop-blur-xl sm:max-h-[52%]"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex shrink-0 items-center justify-between">
             <div className="flex items-center gap-2">
               <Palette className="h-4 w-4 text-cyan-300" />
               <h2 className="text-sm font-black tracking-wide">Rider & Ride</h2>
@@ -174,7 +176,7 @@ export function PrelaunchMenus({
             </button>
           </div>
 
-          <div className="mt-3 overflow-y-auto pr-1">
+          <div className="mt-3 min-h-0 flex-1 overflow-y-auto overscroll-contain pr-1">
             {/* 5 Stickman Colors */}
             <p className="text-[10px] font-bold tracking-wider text-slate-300 uppercase">
               Stickman Color — <span className="text-white">{activeColor.label}</span>
@@ -232,7 +234,7 @@ export function PrelaunchMenus({
           aria-label="Worlds and mode selector"
           className="absolute inset-x-0 bottom-0 z-30 flex max-h-[78%] flex-col rounded-t-3xl border-t border-white/20 bg-slate-950/92 p-4 text-white shadow-2xl backdrop-blur-xl"
         >
-          <div className="flex items-center justify-between">
+          <div className="flex shrink-0 items-center justify-between">
             <div>
               <h2 className="text-sm font-black tracking-wide">Choose Trail & Mode</h2>
               <p className="text-[10px] text-cyan-300">
@@ -250,7 +252,7 @@ export function PrelaunchMenus({
           </div>
 
           {/* Level vs Endless Mode Tabs */}
-          <div className="mt-3 grid grid-cols-2 gap-1.5 rounded-2xl bg-slate-900 p-1">
+          <div className="mt-3 grid shrink-0 grid-cols-2 gap-1.5 rounded-2xl bg-slate-900 p-1">
             {(['level', 'endless'] as const).map((m) => (
               <button
                 key={m}
@@ -267,11 +269,16 @@ export function PrelaunchMenus({
             ))}
           </div>
 
-          <div className="mt-3 space-y-2.5 overflow-y-auto pr-1 pb-2">
+          <div className="mt-3 min-h-0 flex-1 space-y-2.5 overflow-y-auto overscroll-contain pr-1 pb-2">
             {mode === 'level' ? (
               SCENES.map((scene) => {
                 const sceneEasyOpen = isCourseUnlocked(progress, scene.id, 'easy');
                 const isCurrentScene = selectedScene === scene.id;
+                const sceneStars = ([1, 2, 3] as SpeedRingTier[]).filter((tier) =>
+                  (progress.collectedSpecialTokenIds ?? []).includes(
+                    makeSpecialTokenId(scene.id, tier),
+                  ),
+                ).length;
 
                 return (
                   <div
@@ -296,9 +303,14 @@ export function PrelaunchMenus({
                           </p>
                         </div>
                       </div>
-                      {!sceneEasyOpen && (
-                        <Lock className="h-4 w-4 shrink-0 text-white/75 drop-shadow" />
-                      )}
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <span className="rounded-full bg-slate-950/55 px-2 py-0.5 text-[10px] font-black text-amber-300 ring-1 ring-amber-300/40 backdrop-blur-sm">
+                          ★ {sceneStars}/3
+                        </span>
+                        {!sceneEasyOpen && (
+                          <Lock className="h-4 w-4 shrink-0 text-white/75 drop-shadow" />
+                        )}
+                      </div>
                     </div>
 
                     <div className="mt-2.5 grid grid-cols-3 gap-1.5">

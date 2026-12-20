@@ -105,6 +105,7 @@ export function createInitialProgress(): SlingshotProgressData {
     completedCourses: {},
     courseBestScores: {},
     collectedStuntIds: [],
+    collectedSpecialTokenIds: [],
     endlessBestDistance: {},
   };
 }
@@ -125,6 +126,45 @@ export function isCourseUnlocked(
 ): boolean {
   if (sceneId === SCENES[0].id && difficultyId === 'easy') return true;
   return Boolean(progress.unlockedCourses[makeCourseKey(sceneId, difficultyId)]);
+}
+
+/**
+ * Computes the next course after clearing a Level Mode run under Dual Unlock rules.
+ * Returns null only after clearing the final course (magma-core:difficult).
+ */
+export function getNextLevelCourse(
+  sceneId: SceneId,
+  difficultyId: DifficultyId,
+  progress?: SlingshotProgressData,
+): { sceneId: SceneId; difficultyId: DifficultyId } | null {
+  const sceneIdx = SCENES.findIndex((s) => s.id === sceneId);
+  const hasNextScene = sceneIdx >= 0 && sceneIdx + 1 < SCENES.length;
+
+  if (difficultyId === 'easy') {
+    if (hasNextScene) {
+      return { sceneId: SCENES[sceneIdx + 1].id, difficultyId: 'easy' };
+    }
+    return { sceneId, difficultyId: 'medium' };
+  }
+
+  if (difficultyId === 'medium') {
+    return { sceneId, difficultyId: 'difficult' };
+  }
+
+  // difficultyId === 'difficult'
+  if (hasNextScene) {
+    const nextSceneId = SCENES[sceneIdx + 1].id;
+    if (progress) {
+      for (const tier of ['difficult', 'medium', 'easy'] as const) {
+        if (isCourseUnlocked(progress, nextSceneId, tier)) {
+          return { sceneId: nextSceneId, difficultyId: tier };
+        }
+      }
+    }
+    return { sceneId: nextSceneId, difficultyId: 'easy' };
+  }
+
+  return null;
 }
 
 /**

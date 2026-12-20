@@ -1,5 +1,7 @@
 import {
   CRYO_DURATION_SEC,
+  getMaxSpecialTokenTier,
+  getSpecialActionDefinition,
   GLIDER_DURATION_SEC,
   GRAVITY_MS2,
   MAX_SPEED_MS,
@@ -7,6 +9,13 @@ import {
   ROCKET_DURATION_SEC,
   SCENE_BY_ID,
   SHIELD_DURATION_SEC,
+  SPECIAL_ACTION_SLOWMO_REAL_SEC,
+  SPECIAL_ACTION_TIER_CALLOUTS,
+  SPECIAL_TOKEN_MIN_ELAPSED_SEC,
+  SPEED_RING_CAP_MS,
+  SPEED_RING_DURATION_SEC,
+  SPEED_RING_FLOOR_MS,
+  SPEED_RING_THRESHOLDS_KMH,
   STALL_GRACE_SEC,
   STUNT_MOVE_LABELS,
   STUNT_SLOWMO_REAL_SEC,
@@ -22,23 +31,27 @@ import {
   SUPER_TRIGGER_COUNT,
   SUPER_WINDOW_SEC,
   TITAN_DURATION_SEC,
+  TITAN_SPEED_FLOOR_MS,
+  TITAN_SPEED_MULT,
   TORNADO_DURATION_SEC,
   TORNADO_MIN_EXIT_SPEED_MS,
 } from '../registries';
-import type {
-  ActiveRunState,
-  BridgeSection,
-  ControlState,
-  CourseTrack,
-  DifficultyId,
-  EffectEventType,
-  GameMode,
-  OffRoadSurfaceStyle,
-  PlayerInputState,
-  PowerUpType,
-  SceneId,
-  SurfacePatchKind,
-  TrackEntity,
+import {
+  makeSpecialTokenId,
+  type ActiveRunState,
+  type BridgeSection,
+  type ControlState,
+  type CourseTrack,
+  type DifficultyId,
+  type EffectEventType,
+  type GameMode,
+  type OffRoadSurfaceStyle,
+  type PlayerInputState,
+  type PowerUpType,
+  type SceneId,
+  type SpeedRingTier,
+  type SurfacePatchKind,
+  type TrackEntity,
 } from '../types';
 import { addPowerUpToSlots, consumePowerUpSlot } from './powerUpsAndProgression';
 import { ensureEndlessAhead, sampleRoadPathAt, sampleTrackAt } from './trackGenerator';
@@ -120,6 +133,7 @@ export function createRunState(
   sceneId: SceneId,
   difficultyId: DifficultyId,
   completedStuntIds: string[],
+  completedSpecialTokenIds: string[] = [],
 ): ActiveRunState {
   return {
     phase: 'prelaunch',
@@ -167,6 +181,20 @@ export function createRunState(
     activeStuntMove: null,
     completedStuntIds: [...completedStuntIds],
     runCollectedStuntIds: [],
+    speedRingTier: 0,
+    speedRingTimer: 0,
+    speedRingElapsed: 0,
+    speedRingTokenSpawned: false,
+    speedRingTokenSpawnAt: 0,
+    speedRingSpawnCheckTimer: 0,
+    speedRingSpawnMisses: 0,
+    runSpecialStars: 0,
+    runSpecialTierCounts: { 1: 0, 2: 0, 3: 0 },
+    runCollectedSpecialTiers: [],
+    runCollectedSpecialTokenIds: [],
+    completedSpecialTokenIds: [...completedSpecialTokenIds],
+    activeSpecialActionLabel: null,
+    activeSpecialActionTier: 0,
     /** Power-up tray (max 3 slots, max 5 each). Every run starts with 2 Rockets! */
     slots: [{ type: 'rocket', count: 2 }],
     pendingMysteryBox: null,
@@ -355,9 +383,11 @@ export function activatePowerUp(
         const maxDz = isSuper ? 60 : 42;
         for (const entity of track.entities) {
           if (entity.consumed) continue;
-          const isEnemy = entity.kind === 'enemy';
+          const isEnemy = entity.kind === 'enemy' || entity.kind === 'rolling-stone';
           const isObstacle =
-            entity.kind === 'light-obstacle' || entity.kind === 'heavy-obstacle';
+            entity.kind === 'light-obstacle' ||
+            entity.kind === 'heavy-obstacle' ||
+            entity.kind === 'wall-hazard';
           if (!isEnemy && !(isSuper && isObstacle)) continue;
           const dz = entity.z - state.z;
           if (dz > minDz && dz < maxDz) {
@@ -439,20 +469,49 @@ export function activatePowerUp(
       break;
     }
     case 'titan': {
+      const wasTitanActive = state.titanTimer > 0;
+      const exitedSpeedRing = state.speedRingTier > 0;
+      if (exitedSpeedRing) {
+        state.speedRingTier = 0;
+        state.speedRingTimer = 0;
+        state.speedRingElapsed = 0;
+        state.speedRingTokenSpawned = false;
+        state.speedRingTokenSpawnAt = 0;
+        emitEffect(state, 'speed-ring-exit', 'LOCK BROKEN!', {
+          text: 'TITAN EXITED SPEED LOCK!',
+          tone: 'rose',
+          duration: 1.7,
+        });
+      }
       state.superTitan = state.superTitan || isSuper;
       state.titanTimer = Math.max(
         state.titanTimer,
         isSuper ? SUPER_TITAN_DURATION_SEC : TITAN_DURATION_SEC,
       );
-      state.speed = Math.max(state.speed, isSuper ? 20 : 13.5);
-      emitEffect(state, 'powerup-titan', isSuper ? 'SUPER TITAN!' : 'TITAN!', {
-        text: isSuper
-          ? '★ 2.3× COLOSSAL JUGGERNAUT!'
-          : wasStalling
-            ? 'STALL SAVED! TITAN!'
-            : 'GIANT TITAN MODE!',
-        tone: isSuper ? 'gold' : 'rose',
-      });
+      if (!wasTitanActive) {
+        if (state.speed > TITAN_SPEED_FLOOR_MS) {
+          state.speed = Math.max(TITAN_SPEED_FLOOR_MS, state.speed * TITAN_SPEED_MULT);
+        } else if (wasStalling) {
+          state.speed = Math.max(state.speed, TITAN_SPEED_FLOOR_MS);
+        }
+      } else if (wasStalling) {
+        state.speed = Math.max(state.speed, TITAN_SPEED_FLOOR_MS);
+      }
+      emitEffect(
+        state,
+        'powerup-titan',
+        isSuper ? 'SUPER TITAN!' : 'TITAN!',
+        exitedSpeedRing
+          ? undefined
+          : {
+              text: isSuper
+                ? '★ 2.75× COLOSSAL JUGGERNAUT!'
+                : wasStalling
+                  ? 'STALL SAVED! TITAN!'
+                  : 'GIANT TITAN MODE!',
+              tone: isSuper ? 'gold' : 'rose',
+            },
+      );
       break;
     }
   }
@@ -476,7 +535,7 @@ export function activatePowerUp(
 function resolveHeavyImpact(
   state: ActiveRunState,
   entity: TrackEntity | null,
-  reason: 'heavy-obstacle' | 'enemy' | 'cliff',
+  reason: 'heavy-obstacle' | 'enemy' | 'cliff' | 'wall' | 'rolling-stone',
 ): boolean {
   // Giant Titan Mode crushes obstacles & enemies on contact!
   if (state.titanTimer > 0) {
@@ -543,6 +602,32 @@ function resolveHeavyImpact(
   state.speed = 0;
   state.crashReason = reason;
   return true;
+}
+
+function findQualifyingBridge(
+  bridges: BridgeSection[],
+  z: number,
+  x: number,
+  y: number,
+  prevY: number,
+  vy: number,
+  prevOnBridge: boolean,
+): BridgeSection | null {
+  let best: BridgeSection | null = null;
+  for (const bridge of bridges) {
+    if (z >= bridge.startZ - 0.8 && z <= bridge.endZ + 0.5) {
+      if (Math.abs(x - bridge.centerX) <= bridge.halfWidth + 0.55) {
+        const qualifies =
+          y >= bridge.elevation - 0.95 ||
+          (prevY >= bridge.elevation - 0.75 && vy <= 0) ||
+          (prevOnBridge && Math.abs(prevY - bridge.elevation) <= 0.55);
+        if (qualifies && (!best || bridge.elevation > best.elevation)) {
+          best = bridge;
+        }
+      }
+    }
+  }
+  return best;
 }
 
 /**
@@ -629,8 +714,13 @@ export function stepPhysics(
     if (state.stuntTimer <= 0) {
       state.phase = 'running';
       state.activeStuntMove = null;
+      state.activeSpecialActionLabel = null;
+      state.activeSpecialActionTier = 0;
       state.invulnTimer = Math.max(state.invulnTimer, 0.9);
-      state.speed = Math.max(state.speed, 13.5);
+      const activeRingTier = state.speedRingTier;
+      const minStuntExit =
+        activeRingTier > 0 ? SPEED_RING_FLOOR_MS[activeRingTier as SpeedRingTier] : 13.5;
+      state.speed = Math.max(state.speed, minStuntExit);
     }
   }
 
@@ -665,6 +755,24 @@ export function stepPhysics(
     state.nearMissDecayTimer -= realDt;
     if (state.nearMissDecayTimer <= 0) {
       state.nearMissCombo = 0;
+    }
+  }
+
+  // Advance active Yellow Magic Speed Challenge Ring timer (30s lock window)
+  if (state.speedRingTier > 0) {
+    state.speedRingTimer -= simDt;
+    state.speedRingElapsed += simDt;
+    if (state.speedRingTimer <= 0) {
+      state.speedRingTier = 0;
+      state.speedRingTimer = 0;
+      state.speedRingElapsed = 0;
+      state.speedRingTokenSpawned = false;
+      state.speedRingTokenSpawnAt = 0;
+      emitEffect(state, 'speed-ring-end', 'LOCK COMPLETE', {
+        text: 'SPEED CHALLENGE COMPLETE!',
+        tone: 'gold',
+        duration: 1.5,
+      });
     }
   }
 
@@ -714,21 +822,18 @@ export function stepPhysics(
     return state;
   }
 
-  // Check active multi-height bridge platforms (pick the HIGHEST qualifying deck!)
-  let activeBridge: BridgeSection | null = null;
-  for (const bridge of track.bridges) {
-    if (state.z >= bridge.startZ && state.z <= bridge.endZ) {
-      if (
-        Math.abs(state.x - bridge.centerX) <= bridge.halfWidth + 0.42 &&
-        state.y >= bridge.elevation - 0.85
-      ) {
-        if (!activeBridge || bridge.elevation > activeBridge.elevation) {
-          activeBridge = bridge;
-        }
-      }
-    }
-  }
-  const activeBridgeHeight = activeBridge ? activeBridge.elevation : 0;
+  // Check active multi-height bridge platforms for surface detection (pick the HIGHEST qualifying deck!)
+  const prevY = state.y;
+  const prevOnBridge = state.onHighBridge;
+  let activeBridge = findQualifyingBridge(
+    track.bridges,
+    state.z,
+    state.x,
+    state.y,
+    prevY,
+    state.vy,
+    prevOnBridge,
+  );
   const onBridge = activeBridge !== null;
   state.onHighBridge = onBridge;
 
@@ -834,8 +939,27 @@ export function stepPhysics(
   // Keep Tornado energetic while spinning
   const tornadoTargetFloor = state.tornadoTimer > 0 ? (state.superTornado ? 20.5 : 13.5) : 0;
 
+  const ringActive = state.speedRingTier > 0;
+  const ringFloorMs = ringActive ? SPEED_RING_FLOOR_MS[state.speedRingTier as SpeedRingTier] : 0;
+  const ringCapMs = ringActive ? SPEED_RING_CAP_MS[state.speedRingTier as SpeedRingTier] : MAX_SPEED_MS;
+  if (ringActive) {
+    aAero *= 0.3;
+  }
+  const aRingDash =
+    ringActive && rawPitch > 0
+      ? rawPitch * (9.8 + (state.speedRingTier - 1) * 2.2)
+      : 0;
+
+  const speedCap = ringActive
+    ? ringCapMs
+    : state.titanTimer > 0
+      ? MAX_SPEED_MS * TITAN_SPEED_MULT
+      : MAX_SPEED_MS;
   if (state.phase === 'running' || state.phase === 'stalling' || state.phase === 'stunt-slowmo') {
-    const netAccel = aGravity - aFriction - aAero + aBoost;
+    let netAccel = aGravity - aFriction - aAero + aBoost + aRingDash;
+    if (state.titanTimer > 0 && state.speed > TITAN_SPEED_FLOOR_MS && netAccel > 0) {
+      netAccel *= TITAN_SPEED_MULT;
+    }
     state.speed += netAccel * simDt;
     if (tornadoTargetFloor > 0 && state.speed < tornadoTargetFloor) {
       state.speed += (tornadoTargetFloor - state.speed) * Math.min(1, simDt * 6);
@@ -843,7 +967,7 @@ export function stepPhysics(
     if (tornadoEndedThisTick && state.speed < tornadoExitFloor) {
       state.speed = tornadoExitFloor;
     }
-    state.speed = clamp(state.speed, 0, MAX_SPEED_MS);
+    state.speed = clamp(state.speed, ringFloorMs, speedCap);
   }
 
   // Lateral movement: strictly proportional to forward momentum + road-driven loss of control!
@@ -863,8 +987,11 @@ export function stepPhysics(
     } else {
       const speedRatio = clamp(state.speed / 22, 0, 1.2);
       const gliderSteerBonus = state.gliderTimer > 0 && state.airborne ? 1.35 : 1.0;
+      const ringSteerBonus = ringActive ? 1.15 : 1.0;
       const maxLateralSpeed =
-        Math.min(state.speed * 0.78, 11.5 * Math.pow(speedRatio, 0.85)) * gliderSteerBonus;
+        Math.min(state.speed * 0.78, 11.5 * Math.pow(speedRatio, 0.85)) *
+        gliderSteerBonus *
+        ringSteerBonus;
       const tuckSteerTight = rawPitch > 0 ? 0.88 : 1.0;
 
       // Rocket / Cryo / Titan stabilize slippery road skids (Super Cryo/Titan = 100% locked!)
@@ -914,7 +1041,7 @@ export function stepPhysics(
     state.speed > 0.5 &&
     Math.abs(roadPath.curvature) > 0.0001
   ) {
-    const aCentrifugal = -roadPath.curvature * state.speed * state.speed * 0.45;
+    const aCentrifugal = clamp(-roadPath.curvature * state.speed * state.speed * 0.45, -14, 14);
     state.vx += aCentrifugal * simDt;
   }
 
@@ -922,10 +1049,27 @@ export function stepPhysics(
   state.z += state.speed * simDt;
   state.x += state.vx * simDt;
 
+  // Re-evaluate qualifying bridge at the post-step (z, x) position
+  activeBridge = findQualifyingBridge(
+    track.bridges,
+    state.z,
+    state.x,
+    state.y,
+    prevY,
+    state.vy,
+    prevOnBridge,
+  );
+
   // Handle organic off-road shoulder berms vs cliff edges on high bridges
-  const hasEdgeGuard = !onBridge;
+  const hasEdgeGuard = !activeBridge;
   if (hasEdgeGuard) {
-    const limitX = Math.max(2.6, (roadPath.halfWidth || ROAD_HALF_WIDTH) - 1.15);
+    let limitX = Math.max(2.6, (roadPath.halfWidth || ROAD_HALF_WIDTH) - 1.15);
+    // Keep narrow road choke-points from bouncing riders off bridge ramps or elevated decks
+    for (const b of track.bridges) {
+      if (state.z >= b.startZ - 24 && state.z <= b.endZ + 4) {
+        limitX = Math.max(limitX, Math.abs(b.centerX) + b.halfWidth);
+      }
+    }
     if (Math.abs(state.x) > limitX) {
       state.x = clamp(state.x, -limitX, limitX);
       state.vx *= -0.22;
@@ -936,14 +1080,49 @@ export function stepPhysics(
     }
   } else if (activeBridge) {
     // Check if rider steered off the narrow high platform edge
-    if (Math.abs(state.x - activeBridge.centerX) > activeBridge.halfWidth + 0.5) {
+    if (Math.abs(state.x - activeBridge.centerX) > activeBridge.halfWidth + 0.55) {
       state.airborne = true;
       state.vy = Math.min(state.vy, -1.5);
     }
   }
 
+  // Jump-ramp ride-up & takeoff-lip launch (processed before vertical gravity/landing)
+  let rampGroundY = 0;
+  for (const entity of track.entities) {
+    if (entity.kind !== 'jump-ramp' || entity.consumed) continue;
+    const halfLen = (entity.length ?? 10) * 0.5;
+    if (Math.abs(entity.z - state.z) > halfLen + 3) continue;
+    const entityY = entity.yOffset ?? 0;
+    const halfWidth = (entity.width ?? 3.0) * 0.5;
+    const entityX = getEntityLiveX(entity, state.simTime, state.cryoTimer > 0, state.superCryo);
+    const dx = Math.abs(state.x - entityX);
+    if (dx > halfWidth + 0.55 || state.y > entityY + 1.85 || state.vy > 0.6) continue;
+
+    const rampStart = entity.z - halfLen;
+    const rampEnd = entity.z + halfLen;
+    if (state.z >= rampStart && state.z <= rampEnd + 1.0) {
+      const tRamp = clamp((state.z - rampStart) / Math.max(1, rampEnd - rampStart), 0, 1);
+      const rampSurfaceY = entityY + tRamp * (entity.highKick ? 1.45 : 1.1);
+      rampGroundY = Math.max(rampGroundY, rampSurfaceY);
+      if (tRamp >= 0.65 || (prevZ <= rampEnd && state.z >= entity.z + halfLen * 0.3)) {
+        entity.consumed = true;
+        state.y = Math.max(state.y, rampSurfaceY);
+        state.vy = entity.highKick
+          ? Math.max(15.2, state.speed * 0.56)
+          : Math.max(10.8, state.speed * 0.45);
+        state.airborne = true;
+        state.score += entity.highKick ? 90 : 60;
+        emitEffect(state, 'jump-ramp', entity.highKick ? 'SKY JUMP!' : 'JUMP!');
+      }
+    }
+  }
+
   // Vertical elevation & gravity (with Hang-Glider low-gravity glide & Super thermal auto-lift)
-  const groundY = onBridge ? activeBridgeHeight : 0;
+  const solidBridgeY =
+    activeBridge !== null && (state.vy <= 0 || prevY >= activeBridge.elevation - 0.15 || !state.airborne)
+      ? activeBridge.elevation
+      : 0;
+  const groundY = Math.max(rampGroundY, solidBridgeY);
   if (state.superGlider && state.gliderTimer > 2.5) {
     state.airborne = true;
     const targetAlt = groundY + 3.2;
@@ -970,7 +1149,7 @@ export function stepPhysics(
       state.airborne = false;
       if (state.airTimeAccum >= 0.45) {
         // Air-time fever landing bonus!
-        state.speed = Math.min(MAX_SPEED_MS, state.speed + 1.5);
+        state.speed = Math.min(speedCap, state.speed + 1.5);
         const airScore = Math.round(
           state.airTimeAccum * 120 * (state.gliderTimer > 0 ? 1.5 : 1.0),
         );
@@ -989,6 +1168,9 @@ export function stepPhysics(
     state.y = groundY;
   }
 
+  state.onHighBridge =
+    activeBridge !== null && !state.airborne && Math.abs(state.y - activeBridge.elevation) <= 0.25;
+
   // Score accumulates from distance & momentum
   if (state.z > prevZ) {
     state.score += Math.round((state.z - prevZ) * (1 + state.speed * 0.05));
@@ -999,15 +1181,135 @@ export function stepPhysics(
     ensureEndlessAhead(track, state.z);
   }
 
+  // Dynamic Yellow Magic Speed Challenge Ring spawning (100 / 200 / 300+ km/h)
+  if (state.phase === 'running' && state.titanTimer <= 0 && state.speedRingTier < 3) {
+    const nextTier = (state.speedRingTier + 1) as SpeedRingTier;
+    const speedKmh = msToKmh(state.speed);
+    if (speedKmh >= SPEED_RING_THRESHOLDS_KMH[nextTier]) {
+      const hasRingAhead = track.entities.some(
+        (e) =>
+          !e.consumed &&
+          e.kind === 'speed-ring' &&
+          e.ringTier === nextTier &&
+          e.z > state.z - 5,
+      );
+      if (!hasRingAhead) {
+        state.speedRingSpawnCheckTimer -= simDt;
+        if (state.speedRingSpawnCheckTimer <= 0) {
+          state.speedRingSpawnCheckTimer = 1.2;
+          const h =
+            Math.abs(
+              Math.sin(
+                track.seed * 0.001 +
+                  state.z * 0.17 +
+                  nextTier * 13.7 +
+                  state.speedRingSpawnMisses * 5.3,
+              ),
+            ) % 1;
+          if (h < 0.65 || state.speedRingSpawnMisses >= 2) {
+            state.speedRingSpawnMisses = 0;
+            const spawnDist = clamp(state.speed * 1.9, 65, 135);
+            const spawnZ = state.z + spawnDist;
+            if (
+              track.mode !== 'level' ||
+              track.totalDistanceM === null ||
+              spawnZ < track.totalDistanceM - 180
+            ) {
+              const rpRing = sampleRoadPathAt(track, spawnZ);
+              const limitX = Math.max(2.6, (rpRing.halfWidth || ROAD_HALF_WIDTH) - 1.15);
+              const ringOffset =
+                Math.sin(track.seed * 0.01 + spawnZ * 0.07 + nextTier * 3.1) * (limitX * 0.52);
+              track.entities.push({
+                id: `speed-ring-${nextTier}-${state.nextEventId}`,
+                kind: 'speed-ring',
+                z: spawnZ,
+                x: clamp(ringOffset, -limitX * 0.52, limitX * 0.52),
+                width: 3.4,
+                ringTier: nextTier,
+              });
+              state.nextEventId += 1;
+            }
+          } else {
+            state.speedRingSpawnMisses += 1;
+          }
+        }
+      }
+    }
+  }
+
+  // Dynamic Special Action Token spawning (20–30s window + remaining-journey calculation)
+  if (
+    state.phase === 'running' &&
+    state.speedRingTier > 0 &&
+    state.speedRingTimer > 0 &&
+    !state.speedRingTokenSpawned
+  ) {
+    const maxDiffTier = getMaxSpecialTokenTier(state.difficultyId);
+    const tokenTier = Math.min(state.speedRingTier, maxDiffTier) as SpeedRingTier;
+    const isEligible =
+      track.mode === 'endless' || !state.runCollectedSpecialTiers.includes(tokenTier);
+    if (isEligible) {
+      const readyByTime = state.speedRingElapsed >= state.speedRingTokenSpawnAt;
+      const nearFinishEmergency =
+        track.mode === 'level' &&
+        track.totalDistanceM !== null &&
+        state.z >= track.totalDistanceM - Math.max(150, state.speed * 2.2) &&
+        state.speedRingElapsed >= 2.0;
+      if (readyByTime || nearFinishEmergency) {
+        state.speedRingTokenSpawned = true;
+        const ahead = clamp(state.speed * 1.35, 55, 115);
+        const rawSpawnZ = state.z + ahead;
+        const spawnZ =
+          track.mode === 'level' && track.totalDistanceM !== null
+            ? Math.min(rawSpawnZ, track.totalDistanceM - 65)
+            : rawSpawnZ;
+        if (spawnZ > state.z + 15) {
+          const sceneAtSpawn = sampleTrackAt(track, spawnZ).sceneId;
+          const specialTokenId = makeSpecialTokenId(sceneAtSpawn, tokenTier);
+          track.entities.push({
+            id: `${specialTokenId}#${state.nextEventId}`,
+            kind: 'special-action-token',
+            z: spawnZ,
+            x: clamp(state.x * 0.4, -2.0, 2.0),
+            yOffset: 1.1,
+            width: 2.5,
+            specialTier: tokenTier,
+            specialTokenId,
+            specialSceneId: sceneAtSpawn,
+          });
+          state.nextEventId += 1;
+        }
+      }
+    }
+  }
+
   let crashed = false;
   // Check collisions with entities in proximity
   const cryoActive = state.cryoTimer > 0;
   const superCryo = state.superCryo;
-  const titanExtraReach = state.superTitan ? 1.8 : state.titanTimer > 0 ? 0.8 : 0;
+  const titanExtraReach = state.superTitan ? 2.2 : state.titanTimer > 0 ? 1.15 : 0;
   for (const entity of track.entities) {
     if (entity.consumed) continue;
+
+    // Advance oncoming rolling stones before the narrow collision Z window check
+    const prevEntityZ = entity.z;
+    if (entity.kind === 'rolling-stone' && !entity.flung) {
+      const dzBefore = entity.z - state.z;
+      if (!entity.rollActive && dzBefore <= 140 && dzBefore > -5) {
+        entity.rollActive = true;
+      }
+      if (entity.rollActive && dzBefore > -16) {
+        const rollScale = superCryo ? 0 : cryoActive ? 0.35 : 1.0;
+        const rSpeed = (entity.rollSpeed ?? 12) * rollScale;
+        entity.z -= rSpeed * simDt;
+        const radius = Math.max(0.6, (entity.width ?? 2.2) * 0.5);
+        entity.rollAngle = (entity.rollAngle ?? 0) + (rSpeed / radius) * simDt;
+      }
+    }
+
     const dz = entity.z - state.z;
-    if (dz < -6 || dz > 14) continue;
+    const sweptCrossed = prevZ <= entity.z + 2.2 && state.z >= entity.z - 2.2;
+    if ((dz < -6 || dz > 14) && !sweptCrossed) continue;
 
     // Entity vertical offset check
     const entityY = entity.yOffset ?? 0;
@@ -1037,7 +1339,9 @@ export function stepPhysics(
         Math.abs(state.y - entityY) <= 1.15
       ) {
         entity.consumed = true;
-        state.speed = Math.min(MAX_SPEED_MS, state.speed + 8.0);
+        const dashBoost =
+          state.titanTimer > 0 && state.speed > TITAN_SPEED_FLOOR_MS ? 8.0 * TITAN_SPEED_MULT : 8.0;
+        state.speed = Math.min(speedCap, state.speed + dashBoost);
         state.score += 75;
         if (state.phase === 'stalling') {
           state.phase = 'running';
@@ -1052,24 +1356,7 @@ export function stepPhysics(
       continue;
     }
 
-    if (entity.kind === 'jump-ramp') {
-      const halfLen = (entity.length ?? 10) * 0.5;
-      if (
-        !state.airborne &&
-        Math.abs(dz) <= halfLen &&
-        dx <= halfWidth + 0.5 &&
-        Math.abs(state.y - entityY) <= 1.15
-      ) {
-        entity.consumed = true;
-        state.vy = entity.highKick
-          ? Math.max(13.2, state.speed * 0.54)
-          : Math.max(9.8, state.speed * 0.44);
-        state.airborne = true;
-        state.score += entity.highKick ? 90 : 60;
-        emitEffect(state, 'jump-ramp', entity.highKick ? 'SKY JUMP!' : 'JUMP!');
-      }
-      continue;
-    }
+    if (entity.kind === 'jump-ramp') continue;
 
     if (entity.kind === 'friction-patch') continue;
 
@@ -1088,6 +1375,84 @@ export function stepPhysics(
           text: `★ ${kmLabel} CHECKPOINT! ${kind === 'triple' ? '(???)' : '(?)'} ★`,
           tone: 'emerald',
           duration: 1.8,
+        });
+        break;
+      }
+      continue;
+    }
+
+    // Yellow Magic Speed Challenge Ring (accepts 100 / 200 / 300+ km/h lock for 30s)
+    if (entity.kind === 'speed-ring') {
+      const sweptRingZ =
+        Math.abs(dz) <= 2.2 || (prevZ <= entity.z + 2.2 && state.z >= entity.z - 2.2);
+      if (state.titanTimer <= 0 && sweptRingZ && dx <= halfWidth + 0.65 && state.y <= 4.5) {
+        entity.consumed = true;
+        const tier = (entity.ringTier ?? 1) as SpeedRingTier;
+        const floorMs = SPEED_RING_FLOOR_MS[tier];
+        state.speedRingTier = tier;
+        state.speedRingTimer = SPEED_RING_DURATION_SEC; // Reset to 30s, never stack
+        state.speedRingElapsed = 0;
+        state.speedRingTokenSpawned = false;
+        state.speedRingSpawnCheckTimer = 1.2;
+        state.speedRingSpawnMisses = 0;
+
+        // Calculate spawn moment in 20–30s window, clamped to finish journey in Level Mode
+        const frac =
+          Math.abs(Math.sin(track.seed * 0.013 + state.z * 0.11 + tier * 7.1)) % 1;
+        let spawnAt = SPECIAL_TOKEN_MIN_ELAPSED_SEC + frac * 5.0;
+        if (track.mode === 'level' && track.totalDistanceM !== null) {
+          const remDist = Math.max(0, track.totalDistanceM - 160 - state.z);
+          const estSpeed = Math.max(state.speed, floorMs);
+          const estTimeLeft = remDist / Math.max(1, estSpeed);
+          if (estTimeLeft < spawnAt + 2.0) {
+            spawnAt = Math.max(2.0, estTimeLeft - 2.2);
+          }
+        }
+        state.speedRingTokenSpawnAt = spawnAt;
+        state.speed = Math.max(state.speed, floorMs);
+        state.score += 300 * tier;
+        emitEffect(state, 'speed-ring-enter', `${tier * 100}+ KM/H!`, {
+          text: `⚡ SPEED LOCK ${tier * 100}+ KM/H! 30s — PUSH ⬆ TO DASH!`,
+          tone: 'gold',
+          duration: 2.0,
+        });
+      }
+      continue;
+    }
+
+    // Special Action Token (grants +1 permanent star for the theme!)
+    if (entity.kind === 'special-action-token') {
+      const sweptTokenZ =
+        Math.abs(dz) <= 2.2 || (prevZ <= entity.z + 2.2 && state.z >= entity.z - 2.2);
+      if (sweptTokenZ && Math.abs(state.y - entityY) <= 2.8 && dx <= halfWidth + 1.1) {
+        entity.consumed = true;
+        const tier = (entity.specialTier ?? 1) as SpeedRingTier;
+        const specialSceneId = entity.specialSceneId ?? state.sceneId;
+        const tokenId = entity.specialTokenId ?? makeSpecialTokenId(specialSceneId, tier);
+        const actionDef = getSpecialActionDefinition(specialSceneId, tier);
+        const alreadyDone = state.completedSpecialTokenIds.includes(tokenId);
+        if (!alreadyDone) {
+          state.completedSpecialTokenIds.push(tokenId);
+        }
+        if (!state.runCollectedSpecialTokenIds.includes(tokenId)) {
+          state.runCollectedSpecialTokenIds.push(tokenId);
+        }
+        if (!state.runCollectedSpecialTiers.includes(tier)) {
+          state.runCollectedSpecialTiers.push(tier);
+        }
+        state.runSpecialStars += 1;
+        state.runSpecialTierCounts[tier] += 1;
+        state.phase = 'stunt-slowmo';
+        state.stuntTimer = SPECIAL_ACTION_SLOWMO_REAL_SEC;
+        state.stuntDuration = SPECIAL_ACTION_SLOWMO_REAL_SEC;
+        state.activeStuntMove = actionDef.stuntMove;
+        state.activeSpecialActionLabel = actionDef.label;
+        state.activeSpecialActionTier = tier;
+        state.score += (alreadyDone ? 750 : 1200) * tier;
+        emitEffect(state, 'special-token', SPECIAL_ACTION_TIER_CALLOUTS[tier], {
+          text: `${SPECIAL_ACTION_TIER_CALLOUTS[tier]} ★ +1 STAR!`,
+          tone: 'gold',
+          duration: 2.2,
         });
         break;
       }
@@ -1156,8 +1521,8 @@ export function stepPhysics(
             emitEffect(state, 'light-smash', 'SMASH!');
           }
         } else {
-          state.speed *= 0.7; // Light obstacles cost 30% speed
-          emitEffect(state, 'light-smash', '-30% SPD');
+          state.speed = Math.max(ringFloorMs, state.speed * 0.7); // Light obstacles cost 30% speed (locked floor holds)
+          emitEffect(state, 'light-smash', ringActive ? 'SPEED LOCKED!' : '-30% SPD');
         }
       } else if (!entity.nearMissed && dz < -1.1 && dx > halfWidth + 0.45 && dx <= halfWidth + 1.95 && hitY) {
         entity.nearMissed = true;
@@ -1167,6 +1532,56 @@ export function stepPhysics(
         state.score += 50 * state.nearMissCombo;
         emitEffect(state, 'near-miss', 'NEAR MISS!', {
           text: `NEAR MISS ×${state.nearMissCombo}! +6 KM/H`,
+          tone: 'gold',
+          duration: 1.1,
+        });
+      }
+      continue;
+    }
+
+    if (entity.kind === 'wall-hazard') {
+      const wallH = entity.wallHeight ?? 2.2;
+      const hitWallY = state.y - entityY <= wallH - 0.05 && state.y - entityY >= -1.0;
+      if (hitZ && hitWallY && dx <= halfWidth + 0.42 + titanExtraReach) {
+        crashed = resolveHeavyImpact(state, entity, 'wall');
+        if (crashed) break;
+      } else if (!entity.nearMissed && dz < -1.1 && dx > halfWidth + 0.42 && dx <= halfWidth + 2.05 && hitWallY) {
+        entity.nearMissed = true;
+        state.nearMissCombo += 1;
+        state.nearMissDecayTimer = 3.5;
+        state.speed = Math.min(speedCap, state.speed + 1.7);
+        state.score += 90 * state.nearMissCombo;
+        emitEffect(state, 'near-miss', 'WALL DODGE!', {
+          text: `WALL DODGE ×${state.nearMissCombo}! +6 KM/H`,
+          tone: 'gold',
+          duration: 1.1,
+        });
+      }
+      continue;
+    }
+
+    if (entity.kind === 'rolling-stone') {
+      const liveDz = entity.z - state.z;
+      const hitStoneZ = Math.abs(liveDz) <= 1.55 || (prevEntityZ - prevZ >= -1.4 && liveDz <= 1.4);
+      const hitStoneY = state.y - entityY <= 2.05 && state.y - entityY >= -1.0;
+      if (hitStoneZ && hitStoneY && dx <= halfWidth + 0.38 + titanExtraReach) {
+        crashed = resolveHeavyImpact(state, entity, 'rolling-stone');
+        if (crashed) break;
+      } else if (
+        !entity.nearMissed &&
+        liveDz < -1.2 &&
+        liveDz > -8 &&
+        dx > halfWidth + 0.38 &&
+        dx <= halfWidth + 2.15 &&
+        hitStoneY
+      ) {
+        entity.nearMissed = true;
+        state.nearMissCombo += 1;
+        state.nearMissDecayTimer = 3.5;
+        state.speed = Math.min(speedCap, state.speed + 1.7);
+        state.score += 95 * state.nearMissCombo;
+        emitEffect(state, 'near-miss', 'BOULDER DODGE!', {
+          text: `BOULDER DODGE ×${state.nearMissCombo}! +6 KM/H`,
           tone: 'gold',
           duration: 1.1,
         });

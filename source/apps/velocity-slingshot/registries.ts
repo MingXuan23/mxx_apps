@@ -6,6 +6,7 @@ import type {
   PowerUpType,
   SceneDefinition,
   SceneId,
+  SpeedRingTier,
   StickmanColorDefinition,
   StickmanColorId,
   StuntMoveType,
@@ -35,6 +36,35 @@ export const GLIDER_DURATION_SEC = 4.0;
 export const SUPER_GLIDER_DURATION_SEC = 6.5;
 export const TITAN_DURATION_SEC = 4.5;
 export const SUPER_TITAN_DURATION_SEC = 6.5;
+export const TITAN_SCALE = 2.2;
+export const SUPER_TITAN_SCALE = 2.75;
+export const TITAN_SPEED_MULT = 0.8;
+export const TITAN_SPEED_FLOOR_KMH = 50;
+export const TITAN_SPEED_FLOOR_MS = TITAN_SPEED_FLOOR_KMH / 3.6;
+export const SPEED_RING_DURATION_SEC = 30;
+export const SPEED_RING_THRESHOLDS_KMH: Record<SpeedRingTier, number> = {
+  1: 100,
+  2: 200,
+  3: 300,
+};
+export const SPEED_RING_FLOOR_MS: Record<SpeedRingTier, number> = {
+  1: 100 / 3.6,
+  2: 200 / 3.6,
+  3: 300 / 3.6,
+};
+export const SPEED_RING_CAP_MS: Record<SpeedRingTier, number> = {
+  1: 240 / 3.6,
+  2: 340 / 3.6,
+  3: 380 / 3.6,
+};
+export const SPECIAL_TOKEN_MIN_ELAPSED_SEC = 20;
+export const SPECIAL_TOKEN_MAX_ELAPSED_SEC = 30;
+export const SPECIAL_ACTION_SLOWMO_REAL_SEC = 1.55;
+export const SPECIAL_ACTION_TIER_CALLOUTS: Record<SpeedRingTier, string> = {
+  1: 'NICE!',
+  2: 'AWESOME!',
+  3: 'LEGENDARY!',
+};
 export const STUNT_SLOWMO_REAL_SEC = 1.25;
 export const STUNT_TIMESCALE = 0.28;
 export const PRELAUNCH_TARGET_Z = 24;
@@ -361,7 +391,7 @@ export const POWER_UPS: PowerUpDefinition[] = [
     name: 'Giant Titan Mode',
     shortName: 'Titan',
     icon: '⚙️',
-    description: 'Scale up 1.75× and crush obstacles & enemies on contact!',
+    description: 'Scale up 2.2× to crush walls & exit speed lock! 20% slower above 50 km/h.',
     color: '#f43f5e',
     bgClass: 'bg-rose-500/20',
     borderClass: 'border-rose-400/70',
@@ -404,6 +434,55 @@ export const STUNT_MOVE_LABELS: Record<StuntMoveType, string> = {
   'sky-orbit': 'SKY ORBIT 360°!',
   'meteor-dive': 'METEOR DIVE!',
 };
+
+export interface SpecialActionDefinition {
+  label: string;
+  stuntMove: StuntMoveType;
+}
+
+export const SPECIAL_ACTIONS_BY_SCENE: Record<
+  SceneId,
+  Record<SpeedRingTier, SpecialActionDefinition>
+> = {
+  'pine-valley': {
+    1: { label: 'PINE CANOPY VAULT', stuntMove: 'corkscrew' },
+    2: { label: 'TIMBER SONIC WHIP', stuntMove: 'rodeo-spin' },
+    3: { label: 'EMERALD METEOR OVERDRIVE', stuntMove: 'meteor-dive' },
+  },
+  'frostbite-peak': {
+    1: { label: 'GLACIER CRYSTAL FLIP', stuntMove: 'backflip' },
+    2: { label: 'BLIZZARD VORTEX SPIN', stuntMove: 'sky-orbit' },
+    3: { label: 'ABSOLUTE ZERO OVERDRIVE', stuntMove: 'meteor-dive' },
+  },
+  'scorched-canyon': {
+    1: { label: 'CANYON RIDGE SURF', stuntMove: 'no-hand-surf' },
+    2: { label: 'SANDSTORM BARREL ROLL', stuntMove: 'rodeo-spin' },
+    3: { label: 'SOLAR FLARE DIVE', stuntMove: 'meteor-dive' },
+  },
+  'neon-highway': {
+    1: { label: 'CYBER DRIFT FLIP', stuntMove: 'frontflip-tuck' },
+    2: { label: 'HYPERLINK SKY ORBIT', stuntMove: 'sky-orbit' },
+    3: { label: 'WARP SPEED SINGULARITY', stuntMove: 'meteor-dive' },
+  },
+  'magma-core': {
+    1: { label: 'OBSIDIAN IGNITION', stuntMove: 'tail-whip' },
+    2: { label: 'MAGMA ERUPTION SPIN', stuntMove: 'sky-orbit' },
+    3: { label: 'SUPERNOVA METEOR', stuntMove: 'meteor-dive' },
+  },
+};
+
+export function getSpecialActionDefinition(
+  sceneId: SceneId,
+  tier: SpeedRingTier,
+): SpecialActionDefinition {
+  return SPECIAL_ACTIONS_BY_SCENE[sceneId]?.[tier] ?? SPECIAL_ACTIONS_BY_SCENE['pine-valley'][tier];
+}
+
+export function getMaxSpecialTokenTier(difficultyId: DifficultyId): SpeedRingTier {
+  if (difficultyId === 'easy') return 1;
+  if (difficultyId === 'medium') return 2;
+  return 3;
+}
 
 /**
  * Returns the unlocked stunt move pool for a mode/scene so newer tricks appear
