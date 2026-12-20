@@ -603,16 +603,14 @@ function buildEntityMesh(
       magicHalo.position.y = 2.4;
       group.add(magicHalo);
 
-      const portalDisc = new THREE.Mesh(
-        new THREE.CircleGeometry(1.88, 28),
-        new THREE.MeshBasicMaterial({
-          color: '#fde047',
-          transparent: true,
-          opacity: 0.14,
-          side: THREE.DoubleSide,
-          depthWrite: false,
-        }),
-      );
+      const portalDiscMat = new THREE.MeshBasicMaterial({
+        color: '#fde047',
+        transparent: true,
+        opacity: entity.isActionRing ? 0.24 : 0.14,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const portalDisc = new THREE.Mesh(new THREE.CircleGeometry(1.88, 28), portalDiscMat);
       portalDisc.position.y = 2.4;
       group.add(portalDisc);
 
@@ -625,6 +623,38 @@ function buildEntityMesh(
         const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.26, 0), gemMat);
         gem.position.set(Math.cos(angle) * 2.55, 2.4 + Math.sin(angle) * 2.55, 0);
         group.add(gem);
+      }
+
+      // Golden Action Ring carries a radiant rotating Golden Action Token inside its center!
+      if (entity.isActionRing) {
+        outerAura.scale.setScalar(1.08);
+        const tokenTier = entity.specialTier ?? tier;
+        const tokenColor = tokenTier === 3 ? '#f472b6' : tokenTier === 2 ? '#fb923c' : '#facc15';
+        const innerToken = new THREE.Group();
+        innerToken.position.y = 2.4;
+
+        const tokenCore = new THREE.Mesh(
+          new THREE.OctahedronGeometry(0.78, 0),
+          new THREE.MeshStandardMaterial({
+            color: '#fde047',
+            emissive: tokenColor,
+            emissiveIntensity: 1.25,
+            metalness: 0.8,
+            roughness: 0.1,
+          }),
+        );
+        const tokenRingA = new THREE.Mesh(
+          new THREE.TorusGeometry(1.12, 0.08, 8, 24),
+          new THREE.MeshBasicMaterial({ color: tokenColor }),
+        );
+        const tokenRingB = new THREE.Mesh(
+          new THREE.TorusGeometry(1.12, 0.07, 8, 24),
+          new THREE.MeshBasicMaterial({ color: '#fef08a' }),
+        );
+        tokenRingB.rotation.y = Math.PI / 2;
+        innerToken.add(tokenCore, tokenRingA, tokenRingB);
+        group.add(innerToken);
+        group.userData.innerToken = innerToken;
       }
 
       group.userData.magicHalo = magicHalo;
@@ -1838,6 +1868,11 @@ export function Scene3DCanvas({
             const magicHalo = obj.userData.magicHalo as THREE.Object3D | undefined;
             if (magicHalo) {
               magicHalo.rotation.z += rawDt * (2.6 + (entity.ringTier ?? 1) * 0.8);
+            }
+            const innerToken = obj.userData.innerToken as THREE.Object3D | undefined;
+            if (innerToken) {
+              innerToken.rotation.y += rawDt * 3.0;
+              innerToken.rotation.x += rawDt * 1.8;
             }
           } else if (entity.kind === 'special-action-token') {
             obj.rotation.y += rawDt * 2.8;

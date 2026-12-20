@@ -256,17 +256,29 @@ function evalWaveRoad(
   // Smooth dramatic wide/narrow width variation for organic off-road trail challenge
   const halfWidth = sampleWaveHalfWidth(w, clampedZ, env);
 
-  // Taper off gently right before the Level Mode 5 km finish ramp
+  // Taper off smoothly (C² quintic) right before the Level Mode 5 km finish ramp
   let finishEnv = 1;
-  if (mode === 'level' && totalDistanceM !== null && clampedZ > totalDistanceM - 60) {
-    finishEnv = clamp((totalDistanceM - clampedZ) / 60, 0, 1);
+  let dFinishEnv = 0;
+  let d2FinishEnv = 0;
+  if (mode === 'level' && totalDistanceM !== null) {
+    const taperLen = 80;
+    const taperStart = totalDistanceM - taperLen;
+    if (clampedZ >= totalDistanceM) {
+      finishEnv = 0;
+    } else if (clampedZ > taperStart) {
+      const u = clamp((totalDistanceM - clampedZ) / taperLen, 0, 1);
+      const duDz = -1 / taperLen;
+      finishEnv = quinticSmooth(u);
+      dFinishEnv = quinticSmoothDeriv(u) * duDz;
+      d2FinishEnv = quinticSmoothDeriv2(u) * duDz * duDz;
+    }
   }
   const combinedEnv = env * finishEnv;
 
   return {
     centerX: rawX * combinedEnv,
-    dxDz: rawDx * combinedEnv,
-    curvature: rawD2x * combinedEnv,
+    dxDz: (rawDx * finishEnv + rawX * dFinishEnv) * env,
+    curvature: (rawD2x * finishEnv + 2 * rawDx * dFinishEnv + rawX * d2FinishEnv) * env,
     halfWidth,
     surfaceStyle,
   };
@@ -409,12 +421,35 @@ export function sampleTrackAt(
   const { chunk, prev, next, seamBorder } = findChunkPairForZ(track, clampedZ, CHUNK_BLEND_HALF_M);
 
   if (track.mode === 'level' && track.totalDistanceM !== null) {
-    // Mega ski-jump kicker ramp at the 5 km finish line
-    if (clampedZ >= track.totalDistanceM - 35 && clampedZ <= track.totalDistanceM) {
-      const t = (clampedZ - (track.totalDistanceM - 35)) / 35;
+    const endZ = track.totalDistanceM;
+    const blendStart = endZ - 65;
+    const kickerStart = endZ - 35;
+    const runoutEnd = endZ + 45;
+    if (clampedZ >= blendStart && clampedZ < kickerStart) {
+      // Smoothly blend from the natural road slope into the kicker entry (-10°)
+      const baseSlope = computeChunkSlopeDeg(chunk.wave, clampedZ);
+      const s = quinticSmooth((clampedZ - blendStart) / (kickerStart - blendStart));
+      return {
+        sceneId: chunk.sceneId,
+        slopeDeg: baseSlope + (-10 - baseSlope) * s,
+        chunkIndex: chunk.index,
+      };
+    }
+    // Mega ski-jump kicker ramp at the 5 km finish line (-10° -> +18°)
+    if (clampedZ >= kickerStart && clampedZ <= endZ) {
+      const t = (clampedZ - kickerStart) / (endZ - kickerStart);
       return {
         sceneId: chunk.sceneId,
         slopeDeg: -10 + t * 28,
+        chunkIndex: chunk.index,
+      };
+    }
+    // Smooth post-finish ski-jump landing runout (+18° -> -4°) instead of snapping back to wave slope
+    if (clampedZ > endZ) {
+      const s = quinticSmooth((clampedZ - endZ) / (runoutEnd - endZ));
+      return {
+        sceneId: chunk.sceneId,
+        slopeDeg: 18 + (-4 - 18) * s,
         chunkIndex: chunk.index,
       };
     }

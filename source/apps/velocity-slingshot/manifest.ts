@@ -7,7 +7,7 @@ export const velocitySlingshotManifest: MiniAppManifest = {
     'One-handed 3D downhill slingshot racer with slope friction, tornado spins, slot-machine power-ups & slow-mo stunt tokens.',
   category: 'game',
   icon: '🛷',
-  version: '1.0.0',
+  version: '1.2.0',
   accentColor: 'bg-cyan-500/15 text-cyan-600 dark:bg-cyan-500/20 dark:text-cyan-300',
   capabilities: {
     offline: true,

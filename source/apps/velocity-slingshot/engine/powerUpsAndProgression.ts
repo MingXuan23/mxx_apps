@@ -1,5 +1,6 @@
 import {
   ALL_POWER_UP_IDS,
+  DIFFICULTIES,
   MAX_POWERUP_SLOTS,
   MAX_POWERUP_STACK,
   SCENES,
@@ -165,6 +166,31 @@ export function getNextLevelCourse(
   }
 
   return null;
+}
+
+/**
+ * Returns the latest unlocked, uncompleted course for initial load.
+ * Falls back to the final course (magma-core:difficult) when all 15 are completed.
+ */
+export function getLatestUncompletedCourse(progress: SlingshotProgressData): {
+  sceneId: SceneId;
+  difficultyId: DifficultyId;
+} {
+  let latest: { sceneId: SceneId; difficultyId: DifficultyId } | null = null;
+  for (const scene of SCENES) {
+    for (const diff of DIFFICULTIES) {
+      if (
+        isCourseUnlocked(progress, scene.id, diff.id) &&
+        !progress.completedCourses[makeCourseKey(scene.id, diff.id)]
+      ) {
+        latest = { sceneId: scene.id, difficultyId: diff.id };
+      }
+    }
+  }
+  if (latest) return latest;
+  const lastScene = SCENES[SCENES.length - 1];
+  const lastDiff = DIFFICULTIES[DIFFICULTIES.length - 1];
+  return { sceneId: lastScene.id, difficultyId: lastDiff.id };
 }
 
 /**

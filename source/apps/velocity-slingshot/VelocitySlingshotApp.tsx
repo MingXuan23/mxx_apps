@@ -20,6 +20,7 @@ import {
   createInitialPreferences,
   createInitialProgress,
   evaluateDualUnlock,
+  getLatestUncompletedCourse,
   getNextLevelCourse,
   getUnlockedEndlessSceneIds,
   spinMysteryBox,
@@ -81,8 +82,9 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
   }));
   const [dragVisual, setDragVisual] = useState({ active: false, pullRatio: 0, aimX: 0 });
   const runFinalizedRef = useRef(false);
+  const hasAppliedInitialCourseRef = useRef(false);
 
-  // Load persisted IndexedDB progress & preferences
+  // Load persisted IndexedDB progress & preferences, defaulting to the latest uncompleted level
   useEffect(() => {
     let active = true;
     void Promise.all([
@@ -92,10 +94,27 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
       if (!active) return;
       if (savedProgress) {
         setProgress(savedProgress);
-        runStateRef.current.completedStuntIds = [...savedProgress.collectedStuntIds];
-        runStateRef.current.completedSpecialTokenIds = [
-          ...(savedProgress.collectedSpecialTokenIds ?? []),
-        ];
+        if (!hasAppliedInitialCourseRef.current && runStateRef.current.phase === 'prelaunch') {
+          hasAppliedInitialCourseRef.current = true;
+          const latest = getLatestUncompletedCourse(savedProgress);
+          trackRef.current = generateLevelTrack(latest.sceneId, latest.difficultyId);
+          runStateRef.current = createRunState(
+            'level',
+            latest.sceneId,
+            latest.difficultyId,
+            savedProgress.collectedStuntIds,
+            savedProgress.collectedSpecialTokenIds ?? [],
+          );
+          setMode('level');
+          setSelectedScene(latest.sceneId);
+          setSelectedDifficulty(latest.difficultyId);
+          setHudSnapshot({ ...runStateRef.current });
+        } else {
+          runStateRef.current.completedStuntIds = [...savedProgress.collectedStuntIds];
+          runStateRef.current.completedSpecialTokenIds = [
+            ...(savedProgress.collectedSpecialTokenIds ?? []),
+          ];
+        }
       }
       if (savedPrefs) setPrefs(savedPrefs);
     });
@@ -140,6 +159,7 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
   // Prepare live 3D trailhead immediately whenever user switches World/Mode or restarts
   const loadTrailhead = useCallback(
     (targetMode: GameMode, sceneId: SceneId, difficultyId: DifficultyId) => {
+      hasAppliedInitialCourseRef.current = true;
       const unlockedEndless = getUnlockedEndlessSceneIds(progress);
       const nextTrack =
         targetMode === 'level'
@@ -643,6 +663,11 @@ export default function VelocitySlingshotApp({ storage }: MiniAppProps) {
                     <p className="font-black text-amber-300">
                       ★ {hudSnapshot.runSpecialStars} Special Stars
                     </p>
+                    {hudSnapshot.runHighestSpeedRingTier > 0 && (
+                      <p className="mt-0.5 font-mono font-bold text-yellow-200">
+                        Best Ring: {hudSnapshot.runHighestSpeedRingTier * 100}+ KM/H
+                      </p>
+                    )}
                     <div className="mt-1 grid grid-cols-3 gap-1 font-mono font-bold text-amber-100">
                       <div className="rounded-lg bg-slate-950/50 py-1">
                         1st: {hudSnapshot.runSpecialTierCounts[1]}

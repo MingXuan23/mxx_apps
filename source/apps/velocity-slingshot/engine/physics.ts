@@ -1,18 +1,23 @@
 import {
   CRYO_DURATION_SEC,
-  getMaxSpecialTokenTier,
+  getMaxGoldenRingTier,
   getSpecialActionDefinition,
   GLIDER_DURATION_SEC,
+  GOLDEN_ACTION_RING_DELAY_SEC,
   GRAVITY_MS2,
+  LEVEL_SPEED_RING_MIN_PROGRESS,
   MAX_SPEED_MS,
   ROAD_HALF_WIDTH,
   ROCKET_DURATION_SEC,
   SCENE_BY_ID,
   SHIELD_DURATION_SEC,
+  SLINGSHOT_MAX_LAUNCH_MAX_KMH,
+  SLINGSHOT_MAX_LAUNCH_MIN_KMH,
+  SLINGSHOT_MIN_LAUNCH_KMH,
   SPECIAL_ACTION_SLOWMO_REAL_SEC,
   SPECIAL_ACTION_TIER_CALLOUTS,
-  SPECIAL_TOKEN_MIN_ELAPSED_SEC,
   SPEED_RING_CAP_MS,
+  SPEED_RING_COOLDOWN_SEC,
   SPEED_RING_DURATION_SEC,
   SPEED_RING_FLOOR_MS,
   SPEED_RING_THRESHOLDS_KMH,
@@ -31,6 +36,7 @@ import {
   SUPER_TRIGGER_COUNT,
   SUPER_WINDOW_SEC,
   TITAN_DURATION_SEC,
+  TITAN_MAX_SPEED_MS,
   TITAN_SPEED_FLOOR_MS,
   TITAN_SPEED_MULT,
   TORNADO_DURATION_SEC,
@@ -81,6 +87,24 @@ const TRAIL_STYLE_FRICTION_MULT: Record<OffRoadSurfaceStyle, number> = {
 
 function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
+}
+
+function computeGoldenActionSpawnAt(
+  track: CourseTrack,
+  z: number,
+  speed: number,
+  floorMs: number,
+): number {
+  let spawnAt = GOLDEN_ACTION_RING_DELAY_SEC;
+  if (track.mode === 'level' && track.totalDistanceM !== null) {
+    const remDist = Math.max(0, track.totalDistanceM - 150 - z);
+    const estSpeed = Math.max(speed, floorMs);
+    const estTimeLeft = remDist / Math.max(1, estSpeed);
+    if (estTimeLeft < spawnAt + 2.0) {
+      spawnAt = Math.max(2.0, estTimeLeft - 2.0);
+    }
+  }
+  return spawnAt;
 }
 
 export function msToKmh(speedMs: number): number {
@@ -195,6 +219,8 @@ export function createRunState(
     completedSpecialTokenIds: [...completedSpecialTokenIds],
     activeSpecialActionLabel: null,
     activeSpecialActionTier: 0,
+    goldenChallengeCompleted: false,
+    runHighestSpeedRingTier: 0,
     /** Power-up tray (max 3 slots, max 5 each). Every run starts with 2 Rockets! */
     slots: [{ type: 'rocket', count: 2 }],
     pendingMysteryBox: null,
@@ -224,6 +250,19 @@ export function createRunState(
 }
 
 /**
+ * Computes the peak slingshot launch speed in m/s.
+ * Full pull (tension = 1) rolls uniformly between 120 and 130 km/h.
+ */
+function computeSlingshotLaunchSpeedMs(tension: number, rand: () => number = Math.random): number {
+  const maxLaunchKmh =
+    SLINGSHOT_MAX_LAUNCH_MIN_KMH +
+    rand() * (SLINGSHOT_MAX_LAUNCH_MAX_KMH - SLINGSHOT_MAX_LAUNCH_MIN_KMH);
+  const launchKmh =
+    SLINGSHOT_MIN_LAUNCH_KMH + tension * (maxLaunchKmh - SLINGSHOT_MIN_LAUNCH_KMH);
+  return launchKmh / 3.6;
+}
+
+/**
  * Fires the rider out of the slingshot launch rig instantaneously.
  * pullRatio in [0.15, 1], aimX in [-1, 1].
  */
@@ -240,7 +279,7 @@ export function launchFromSlingshot(
   state.slingshotPullRatio = tension;
   state.slingshotAimX = clampedAim;
   state.launchReleaseTime = 0.01;
-  state.speed = 11 + tension * 16.5; // ~40 km/h to ~99 km/h launch impulse
+  state.speed = computeSlingshotLaunchSpeedMs(tension);
   state.vx = clampedAim * (4.2 + tension * 5.0);
   state.stallTimer = STALL_GRACE_SEC;
   emitEffect(state, 'dash-pad', 'LAUNCH!', {
@@ -252,9 +291,8 @@ export function launchFromSlingshot(
 }
 
 /**
- * Initiates a realistic Hooke's-law spring catapult release stroke.
- * Pulls rider back behind z=0 and accelerates them physically across z=0
- * into 'running' phase while driving rubber-band snap recoil animations.
+ * Initiates a slingshot release at immediate peak launch velocity,
+ * then naturally decays under ground friction & air drag across z = -pullDist -> 0.
  */
 export function beginSlingshotRelease(
   state: ActiveRunState,
@@ -265,19 +303,26 @@ export function beginSlingshotRelease(
   const tension = clamp(pullRatio, 0.18, 1);
   const clampedAim = clamp(aimX, -1, 1);
   const pullDistance = Math.max(1.2, tension * 4.4);
+  const peakSpeedMs = computeSlingshotLaunchSpeedMs(tension);
+  const peakVx = clampedAim * (4.4 + tension * 5.2);
 
   state.phase = 'launching';
   state.slingshotPullRatio = tension;
   state.slingshotAimX = clampedAim;
   state.slingshotLaunchDistance = pullDistance;
-  state.slingshotLaunchTargetSpeed = 10.5 + tension * 19.0; // ~38 km/h to ~106 km/h
-  state.slingshotLaunchTargetVx = clampedAim * (4.4 + tension * 5.2);
+  state.slingshotLaunchTargetSpeed = peakSpeedMs;
+  state.slingshotLaunchTargetVx = peakVx;
   state.z = -pullDistance;
   state.x = -clampedAim * 1.15;
-  state.speed = 0;
-  state.vx = 0;
+  state.speed = peakSpeedMs;
+  state.vx = peakVx;
   state.launchReleaseTime = 0;
   state.stallTimer = STALL_GRACE_SEC;
+  emitEffect(state, 'dash-pad', 'LAUNCH!', {
+    text: `LAUNCH ${Math.round(msToKmh(peakSpeedMs))} KM/H!`,
+    tone: 'cyan',
+    duration: 1.2,
+  });
   return state;
 }
 
@@ -477,6 +522,10 @@ export function activatePowerUp(
         state.speedRingElapsed = 0;
         state.speedRingTokenSpawned = false;
         state.speedRingTokenSpawnAt = 0;
+        state.speedRingSpawnCheckTimer = Math.max(
+          state.speedRingSpawnCheckTimer,
+          SPEED_RING_COOLDOWN_SEC,
+        );
         emitEffect(state, 'speed-ring-exit', 'LOCK BROKEN!', {
           text: 'TITAN EXITED SPEED LOCK!',
           tone: 'rose',
@@ -497,6 +546,7 @@ export function activatePowerUp(
       } else if (wasStalling) {
         state.speed = Math.max(state.speed, TITAN_SPEED_FLOOR_MS);
       }
+      state.speed = Math.min(state.speed, TITAN_MAX_SPEED_MS);
       emitEffect(
         state,
         'powerup-titan',
@@ -672,36 +722,28 @@ export function stepPhysics(
     state.launchReleaseTime += realDt;
   }
 
-  // Realistic Hooke's-law spring catapult stroke (z = -pullDist -> z = 0)
+  // Instant-peak slingshot launch stroke: fast immediately on release, then bleeds speed via friction & drag
   if (state.phase === 'launching') {
     state.simTime += realDt;
     const preTarget = track.entities.find((e) => e.id === 'prelaunch-mystery' && !e.consumed);
     if (preTarget) {
       state.prelaunchTargetX = getEntityLiveX(preTarget, state.simTime, false);
     }
-    const pullDist = Math.max(1.2, state.slingshotLaunchDistance);
-    const targetV = Math.max(10, state.slingshotLaunchTargetSpeed);
-    const aSpring = (targetV * targetV) / (2 * pullDist);
-    // Boost acceleration slightly so spring tension feels snappy & physical
-    const displacementRatio = clamp(-state.z / pullDist, 0.2, 1.0);
-    const accel = aSpring * (0.65 + 0.7 * displacementRatio);
+    const launchScene = SCENE_BY_ID[state.sceneId];
+    const aFriction = launchScene.baseFriction * GRAVITY_MS2;
+    const aAero = 0.00135 * state.speed * state.speed;
+    const decel = aFriction + aAero;
+    const peakV = Math.max(1, state.slingshotLaunchTargetSpeed);
 
-    state.speed = Math.min(targetV, state.speed + accel * realDt);
-    state.vx = state.slingshotLaunchTargetVx * (state.speed / targetV);
+    state.speed = Math.max(0, state.speed - decel * realDt);
+    state.vx = state.slingshotLaunchTargetVx * (state.speed / peakV);
     state.z += state.speed * realDt;
     state.x += state.vx * realDt;
 
     if (state.z >= 0) {
       state.z = Math.max(0, state.z);
-      state.speed = targetV;
-      state.vx = state.slingshotLaunchTargetVx;
       state.phase = 'running';
       state.launchReleaseTime = 0; // trigger post-release band twang!
-      emitEffect(state, 'dash-pad', 'LAUNCH!', {
-        text: `LAUNCH ${Math.round(msToKmh(state.speed))} KM/H!`,
-        tone: 'cyan',
-        duration: 1.2,
-      });
     }
     return state;
   }
@@ -768,6 +810,10 @@ export function stepPhysics(
       state.speedRingElapsed = 0;
       state.speedRingTokenSpawned = false;
       state.speedRingTokenSpawnAt = 0;
+      state.speedRingSpawnCheckTimer = Math.max(
+        state.speedRingSpawnCheckTimer,
+        SPEED_RING_COOLDOWN_SEC,
+      );
       emitEffect(state, 'speed-ring-end', 'LOCK COMPLETE', {
         text: 'SPEED CHALLENGE COMPLETE!',
         tone: 'gold',
@@ -953,7 +999,7 @@ export function stepPhysics(
   const speedCap = ringActive
     ? ringCapMs
     : state.titanTimer > 0
-      ? MAX_SPEED_MS * TITAN_SPEED_MULT
+      ? TITAN_MAX_SPEED_MS
       : MAX_SPEED_MS;
   if (state.phase === 'running' || state.phase === 'stalling' || state.phase === 'stunt-slowmo') {
     let netAccel = aGravity - aFriction - aAero + aBoost + aRingDash;
@@ -1181,104 +1227,106 @@ export function stepPhysics(
     ensureEndlessAhead(track, state.z);
   }
 
-  // Dynamic Yellow Magic Speed Challenge Ring spawning (100 / 200 / 300+ km/h)
-  if (state.phase === 'running' && state.titanTimer <= 0 && state.speedRingTier < 3) {
-    const nextTier = (state.speedRingTier + 1) as SpeedRingTier;
-    const speedKmh = msToKmh(state.speed);
-    if (speedKmh >= SPEED_RING_THRESHOLDS_KMH[nextTier]) {
-      const hasRingAhead = track.entities.some(
-        (e) =>
-          !e.consumed &&
-          e.kind === 'speed-ring' &&
-          e.ringTier === nextTier &&
-          e.z > state.z - 5,
-      );
-      if (!hasRingAhead) {
-        state.speedRingSpawnCheckTimer -= simDt;
-        if (state.speedRingSpawnCheckTimer <= 0) {
-          state.speedRingSpawnCheckTimer = 1.2;
-          const h =
-            Math.abs(
-              Math.sin(
-                track.seed * 0.001 +
-                  state.z * 0.17 +
-                  nextTier * 13.7 +
-                  state.speedRingSpawnMisses * 5.3,
-              ),
-            ) % 1;
-          if (h < 0.65 || state.speedRingSpawnMisses >= 2) {
-            state.speedRingSpawnMisses = 0;
-            const spawnDist = clamp(state.speed * 1.9, 65, 135);
-            const spawnZ = state.z + spawnDist;
-            if (
-              track.mode !== 'level' ||
-              track.totalDistanceM === null ||
-              spawnZ < track.totalDistanceM - 180
-            ) {
-              const rpRing = sampleRoadPathAt(track, spawnZ);
-              const limitX = Math.max(2.6, (rpRing.halfWidth || ROAD_HALF_WIDTH) - 1.15);
-              const ringOffset =
-                Math.sin(track.seed * 0.01 + spawnZ * 0.07 + nextTier * 3.1) * (limitX * 0.52);
-              track.entities.push({
-                id: `speed-ring-${nextTier}-${state.nextEventId}`,
-                kind: 'speed-ring',
-                z: spawnZ,
-                x: clamp(ringOffset, -limitX * 0.52, limitX * 0.52),
-                width: 3.4,
-                ringTier: nextTier,
-              });
-              state.nextEventId += 1;
-            }
-          } else {
-            state.speedRingSpawnMisses += 1;
+  // Dynamic Yellow Magic Entry Ring spawning (Tier 1 at >= 100 km/h; Level Mode requires >= 40% distance)
+  const levelMinRingZ =
+    track.mode === 'level' && track.totalDistanceM !== null
+      ? track.totalDistanceM * LEVEL_SPEED_RING_MIN_PROGRESS
+      : 0;
+  if (
+    state.phase === 'running' &&
+    state.titanTimer <= 0 &&
+    state.speedRingTier === 0 &&
+    !state.goldenChallengeCompleted &&
+    state.z >= levelMinRingZ &&
+    msToKmh(state.speed) >= SPEED_RING_THRESHOLDS_KMH[1]
+  ) {
+    const hasEntryRingAhead = track.entities.some(
+      (e) => !e.consumed && e.kind === 'speed-ring' && !e.isActionRing && e.z > state.z - 5,
+    );
+    if (!hasEntryRingAhead) {
+      state.speedRingSpawnCheckTimer -= simDt;
+      if (state.speedRingSpawnCheckTimer <= 0) {
+        state.speedRingSpawnCheckTimer = 1.2;
+        const h =
+          Math.abs(
+            Math.sin(
+              track.seed * 0.001 +
+                state.z * 0.17 +
+                13.7 +
+                state.speedRingSpawnMisses * 5.3,
+            ),
+          ) % 1;
+        if (h < 0.65 || state.speedRingSpawnMisses >= 2) {
+          state.speedRingSpawnMisses = 0;
+          const spawnDist = clamp(state.speed * 1.9, 65, 135);
+          const spawnZ = state.z + spawnDist;
+          if (
+            track.mode !== 'level' ||
+            track.totalDistanceM === null ||
+            spawnZ < track.totalDistanceM - 180
+          ) {
+            const rpRing = sampleRoadPathAt(track, spawnZ);
+            const limitX = Math.max(2.6, (rpRing.halfWidth || ROAD_HALF_WIDTH) - 1.15);
+            const ringOffset =
+              Math.sin(track.seed * 0.01 + spawnZ * 0.07 + 3.1) * (limitX * 0.52);
+            track.entities.push({
+              id: `speed-ring-1-${state.nextEventId}`,
+              kind: 'speed-ring',
+              isActionRing: false,
+              z: spawnZ,
+              x: clamp(ringOffset, -limitX * 0.52, limitX * 0.52),
+              width: 3.4,
+              ringTier: 1,
+            });
+            state.nextEventId += 1;
+            state.speedRingSpawnCheckTimer = SPEED_RING_COOLDOWN_SEC;
           }
+        } else {
+          state.speedRingSpawnMisses += 1;
         }
       }
     }
   }
 
-  // Dynamic Special Action Token spawning (20–30s window + remaining-journey calculation)
+  // Dynamic 25s Golden Action Ring spawning (carries the Golden Action Token inside the ring!)
   if (
     state.phase === 'running' &&
     state.speedRingTier > 0 &&
     state.speedRingTimer > 0 &&
-    !state.speedRingTokenSpawned
+    !state.speedRingTokenSpawned &&
+    !state.goldenChallengeCompleted
   ) {
-    const maxDiffTier = getMaxSpecialTokenTier(state.difficultyId);
-    const tokenTier = Math.min(state.speedRingTier, maxDiffTier) as SpeedRingTier;
-    const isEligible =
-      track.mode === 'endless' || !state.runCollectedSpecialTiers.includes(tokenTier);
-    if (isEligible) {
-      const readyByTime = state.speedRingElapsed >= state.speedRingTokenSpawnAt;
-      const nearFinishEmergency =
-        track.mode === 'level' &&
-        track.totalDistanceM !== null &&
-        state.z >= track.totalDistanceM - Math.max(150, state.speed * 2.2) &&
-        state.speedRingElapsed >= 2.0;
-      if (readyByTime || nearFinishEmergency) {
-        state.speedRingTokenSpawned = true;
-        const ahead = clamp(state.speed * 1.35, 55, 115);
-        const rawSpawnZ = state.z + ahead;
-        const spawnZ =
-          track.mode === 'level' && track.totalDistanceM !== null
-            ? Math.min(rawSpawnZ, track.totalDistanceM - 65)
-            : rawSpawnZ;
-        if (spawnZ > state.z + 15) {
-          const sceneAtSpawn = sampleTrackAt(track, spawnZ).sceneId;
-          const specialTokenId = makeSpecialTokenId(sceneAtSpawn, tokenTier);
-          track.entities.push({
-            id: `${specialTokenId}#${state.nextEventId}`,
-            kind: 'special-action-token',
-            z: spawnZ,
-            x: clamp(state.x * 0.4, -2.0, 2.0),
-            yOffset: 1.1,
-            width: 2.5,
-            specialTier: tokenTier,
-            specialTokenId,
-            specialSceneId: sceneAtSpawn,
-          });
-          state.nextEventId += 1;
-        }
+    const currentTier = state.speedRingTier as SpeedRingTier;
+    const readyByTime = state.speedRingElapsed >= state.speedRingTokenSpawnAt;
+    const nearFinishEmergency =
+      track.mode === 'level' &&
+      track.totalDistanceM !== null &&
+      state.z >= track.totalDistanceM - Math.max(150, state.speed * 2.2) &&
+      state.speedRingElapsed >= 2.0;
+    if (readyByTime || nearFinishEmergency) {
+      state.speedRingTokenSpawned = true;
+      const ahead = clamp(state.speed * 1.35, 55, 115);
+      const rawSpawnZ = state.z + ahead;
+      const spawnZ =
+        track.mode === 'level' && track.totalDistanceM !== null
+          ? Math.min(rawSpawnZ, track.totalDistanceM - 65)
+          : rawSpawnZ;
+      if (spawnZ > state.z + 15) {
+        const sceneAtSpawn = sampleTrackAt(track, spawnZ).sceneId;
+        const specialTokenId = makeSpecialTokenId(sceneAtSpawn, currentTier);
+        track.entities.push({
+          id: `golden-action-ring-${currentTier}-${state.nextEventId}`,
+          kind: 'speed-ring',
+          isActionRing: true,
+          z: spawnZ,
+          x: clamp(state.x * 0.4, -2.0, 2.0),
+          width: 3.6,
+          ringTier: currentTier,
+          specialTier: currentTier,
+          specialTokenId,
+          specialSceneId: sceneAtSpawn,
+        });
+        state.nextEventId += 1;
       }
     }
   }
@@ -1381,13 +1429,101 @@ export function stepPhysics(
       continue;
     }
 
-    // Yellow Magic Speed Challenge Ring (accepts 100 / 200 / 300+ km/h lock for 30s)
+    // Yellow Magic Entry Ring OR 25s Golden Action Ring (carrying golden action token inside!)
     if (entity.kind === 'speed-ring') {
       const sweptRingZ =
         Math.abs(dz) <= 2.2 || (prevZ <= entity.z + 2.2 && state.z >= entity.z - 2.2);
-      if (state.titanTimer <= 0 && sweptRingZ && dx <= halfWidth + 0.65 && state.y <= 4.5) {
+      if (entity.isActionRing) {
+        if (sweptRingZ && dx <= halfWidth + 0.85 && state.y <= 5.0) {
+          entity.consumed = true;
+          const tier = (entity.specialTier ?? entity.ringTier ?? 1) as SpeedRingTier;
+          const specialSceneId = entity.specialSceneId ?? state.sceneId;
+          const tokenId = entity.specialTokenId ?? makeSpecialTokenId(specialSceneId, tier);
+          const actionDef = getSpecialActionDefinition(specialSceneId, tier);
+          const alreadyDone = state.completedSpecialTokenIds.includes(tokenId);
+          if (!alreadyDone) {
+            state.completedSpecialTokenIds.push(tokenId);
+          }
+          if (!state.runCollectedSpecialTokenIds.includes(tokenId)) {
+            state.runCollectedSpecialTokenIds.push(tokenId);
+          }
+          if (!state.runCollectedSpecialTiers.includes(tier)) {
+            state.runCollectedSpecialTiers.push(tier);
+          }
+          state.runSpecialStars += 1;
+          state.runSpecialTierCounts[tier] += 1;
+          state.runHighestSpeedRingTier = Math.max(
+            state.runHighestSpeedRingTier,
+            tier,
+          ) as 0 | SpeedRingTier;
+          state.phase = 'stunt-slowmo';
+          state.stuntTimer = SPECIAL_ACTION_SLOWMO_REAL_SEC;
+          state.stuntDuration = SPECIAL_ACTION_SLOWMO_REAL_SEC;
+          state.activeStuntMove = actionDef.stuntMove;
+          state.activeSpecialActionLabel = actionDef.label;
+          state.activeSpecialActionTier = tier;
+          state.score += (alreadyDone ? 750 : 1200) * tier;
+
+          const maxTier = getMaxGoldenRingTier(track.mode, state.difficultyId);
+          if (tier < maxTier) {
+            const nextTier = (tier + 1) as SpeedRingTier;
+            const nextFloorMs = SPEED_RING_FLOOR_MS[nextTier];
+            state.speedRingTier = nextTier;
+            state.speedRingTimer = SPEED_RING_DURATION_SEC;
+            state.speedRingElapsed = 0;
+            state.speedRingTokenSpawned = false;
+            state.speedRingSpawnCheckTimer = 1.2;
+            state.speedRingSpawnMisses = 0;
+            state.speedRingTokenSpawnAt = computeGoldenActionSpawnAt(
+              track,
+              state.z,
+              Math.max(state.speed, nextFloorMs),
+              nextFloorMs,
+            );
+            state.speed = Math.max(state.speed, nextFloorMs);
+            state.runHighestSpeedRingTier = Math.max(
+              state.runHighestSpeedRingTier,
+              nextTier,
+            ) as 0 | SpeedRingTier;
+            emitEffect(state, 'special-token', SPECIAL_ACTION_TIER_CALLOUTS[tier], {
+              text: `${SPECIAL_ACTION_TIER_CALLOUTS[tier]} ★ UPGRADED TO ${nextTier * 100}+ KM/H!`,
+              tone: 'gold',
+              duration: 2.2,
+            });
+          } else {
+            state.speedRingTier = 0;
+            state.speedRingTimer = 0;
+            state.speedRingElapsed = 0;
+            state.speedRingTokenSpawned = false;
+            state.speedRingTokenSpawnAt = 0;
+            state.speedRingSpawnCheckTimer = Math.max(
+              state.speedRingSpawnCheckTimer,
+              SPEED_RING_COOLDOWN_SEC,
+            );
+            if (track.mode === 'level') {
+              state.goldenChallengeCompleted = true;
+            }
+            emitEffect(state, 'special-token', SPECIAL_ACTION_TIER_CALLOUTS[tier], {
+              text: `${SPECIAL_ACTION_TIER_CALLOUTS[tier]} ★ +1 STAR!`,
+              tone: 'gold',
+              duration: 2.2,
+            });
+          }
+          break;
+        }
+        continue;
+      }
+
+      if (
+        state.titanTimer <= 0 &&
+        !state.goldenChallengeCompleted &&
+        sweptRingZ &&
+        dx <= halfWidth + 0.65 &&
+        state.y <= 4.5
+      ) {
         entity.consumed = true;
-        const tier = (entity.ringTier ?? 1) as SpeedRingTier;
+        const maxTier = getMaxGoldenRingTier(track.mode, state.difficultyId);
+        const tier = Math.min(entity.ringTier ?? 1, maxTier) as SpeedRingTier;
         const floorMs = SPEED_RING_FLOOR_MS[tier];
         state.speedRingTier = tier;
         state.speedRingTimer = SPEED_RING_DURATION_SEC; // Reset to 30s, never stack
@@ -1395,21 +1531,17 @@ export function stepPhysics(
         state.speedRingTokenSpawned = false;
         state.speedRingSpawnCheckTimer = 1.2;
         state.speedRingSpawnMisses = 0;
-
-        // Calculate spawn moment in 20–30s window, clamped to finish journey in Level Mode
-        const frac =
-          Math.abs(Math.sin(track.seed * 0.013 + state.z * 0.11 + tier * 7.1)) % 1;
-        let spawnAt = SPECIAL_TOKEN_MIN_ELAPSED_SEC + frac * 5.0;
-        if (track.mode === 'level' && track.totalDistanceM !== null) {
-          const remDist = Math.max(0, track.totalDistanceM - 160 - state.z);
-          const estSpeed = Math.max(state.speed, floorMs);
-          const estTimeLeft = remDist / Math.max(1, estSpeed);
-          if (estTimeLeft < spawnAt + 2.0) {
-            spawnAt = Math.max(2.0, estTimeLeft - 2.2);
-          }
-        }
-        state.speedRingTokenSpawnAt = spawnAt;
+        state.speedRingTokenSpawnAt = computeGoldenActionSpawnAt(
+          track,
+          state.z,
+          state.speed,
+          floorMs,
+        );
         state.speed = Math.max(state.speed, floorMs);
+        state.runHighestSpeedRingTier = Math.max(
+          state.runHighestSpeedRingTier,
+          tier,
+        ) as 0 | SpeedRingTier;
         state.score += 300 * tier;
         emitEffect(state, 'speed-ring-enter', `${tier * 100}+ KM/H!`, {
           text: `⚡ SPEED LOCK ${tier * 100}+ KM/H! 30s — PUSH ⬆ TO DASH!`,
@@ -1528,7 +1660,7 @@ export function stepPhysics(
         entity.nearMissed = true;
         state.nearMissCombo += 1;
         state.nearMissDecayTimer = 3.5;
-        state.speed = Math.min(MAX_SPEED_MS, state.speed + 1.7);
+        state.speed = Math.min(state.titanTimer > 0 ? speedCap : MAX_SPEED_MS, state.speed + 1.7);
         state.score += 50 * state.nearMissCombo;
         emitEffect(state, 'near-miss', 'NEAR MISS!', {
           text: `NEAR MISS ×${state.nearMissCombo}! +6 KM/H`,
@@ -1601,7 +1733,7 @@ export function stepPhysics(
         entity.nearMissed = true;
         state.nearMissCombo += 1;
         state.nearMissDecayTimer = 3.5;
-        state.speed = Math.min(MAX_SPEED_MS, state.speed + 1.7);
+        state.speed = Math.min(state.titanTimer > 0 ? speedCap : MAX_SPEED_MS, state.speed + 1.7);
         state.score += 75 * state.nearMissCombo;
         emitEffect(state, 'near-miss', 'NEAR MISS!', {
           text: `NEAR MISS ×${state.nearMissCombo}! +6 KM/H`,
