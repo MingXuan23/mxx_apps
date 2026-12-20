@@ -41,7 +41,10 @@ export const SUPER_TITAN_SCALE = 2.75;
 export const TITAN_SPEED_MULT = 0.8;
 export const TITAN_SPEED_FLOOR_KMH = 50;
 export const TITAN_SPEED_FLOOR_MS = TITAN_SPEED_FLOOR_KMH / 3.6;
+export const TITAN_MAX_SPEED_KMH = 80;
+export const TITAN_MAX_SPEED_MS = TITAN_MAX_SPEED_KMH / 3.6;
 export const SPEED_RING_DURATION_SEC = 30;
+export const SPEED_RING_COOLDOWN_SEC = 15;
 export const SPEED_RING_THRESHOLDS_KMH: Record<SpeedRingTier, number> = {
   1: 100,
   2: 200,
@@ -59,6 +62,8 @@ export const SPEED_RING_CAP_MS: Record<SpeedRingTier, number> = {
 };
 export const SPECIAL_TOKEN_MIN_ELAPSED_SEC = 20;
 export const SPECIAL_TOKEN_MAX_ELAPSED_SEC = 30;
+export const LEVEL_SPEED_RING_MIN_PROGRESS = 0.4;
+export const GOLDEN_ACTION_RING_DELAY_SEC = 25;
 export const SPECIAL_ACTION_SLOWMO_REAL_SEC = 1.55;
 export const SPECIAL_ACTION_TIER_CALLOUTS: Record<SpeedRingTier, string> = {
   1: 'NICE!',
@@ -69,6 +74,9 @@ export const STUNT_SLOWMO_REAL_SEC = 1.25;
 export const STUNT_TIMESCALE = 0.28;
 export const PRELAUNCH_TARGET_Z = 24;
 export const MAX_SPEED_MS = 46; // ~165.6 km/h hard cap for extreme drops + rocket
+export const SLINGSHOT_MIN_LAUNCH_KMH = 42;
+export const SLINGSHOT_MAX_LAUNCH_MIN_KMH = 120;
+export const SLINGSHOT_MAX_LAUNCH_MAX_KMH = 130;
 export const GRAVITY_MS2 = 9.81;
 
 /**
@@ -391,7 +399,7 @@ export const POWER_UPS: PowerUpDefinition[] = [
     name: 'Giant Titan Mode',
     shortName: 'Titan',
     icon: '⚙️',
-    description: 'Scale up 2.2× to crush walls & exit speed lock! 20% slower above 50 km/h.',
+    description: 'Scale up 2.2× to crush walls & exit speed lock! 20% slower above 50 km/h, max 80 km/h.',
     color: '#f43f5e',
     bgClass: 'bg-rose-500/20',
     borderClass: 'border-rose-400/70',
@@ -482,6 +490,11 @@ export function getMaxSpecialTokenTier(difficultyId: DifficultyId): SpeedRingTie
   if (difficultyId === 'easy') return 1;
   if (difficultyId === 'medium') return 2;
   return 3;
+}
+
+export function getMaxGoldenRingTier(mode: GameMode, difficultyId: DifficultyId): SpeedRingTier {
+  if (mode === 'endless') return 3;
+  return getMaxSpecialTokenTier(difficultyId);
 }
 
 /**

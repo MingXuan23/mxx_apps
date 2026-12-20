@@ -2,12 +2,14 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_POWER_UP_IDS,
   getStuntMovePool,
+  GOLDEN_ACTION_RING_DELAY_SEC,
   SPECIAL_ACTION_TIER_CALLOUTS,
   SPEED_RING_DURATION_SEC,
   SPEED_RING_FLOOR_MS,
   STALL_GRACE_SEC,
   SUPER_SHIELD_HITS,
   SUPER_TORNADO_MIN_EXIT_SPEED_MS,
+  TITAN_MAX_SPEED_MS,
   TITAN_SPEED_FLOOR_MS,
   TITAN_SPEED_MULT,
   TORNADO_MIN_EXIT_SPEED_MS,
@@ -27,6 +29,7 @@ import {
   consumePowerUpSlot,
   createInitialProgress,
   evaluateDualUnlock,
+  getLatestUncompletedCourse,
   getNextLevelCourse,
   getUnlockedEndlessSceneIds,
   isCourseUnlocked,
@@ -97,8 +100,8 @@ describe('Velocity Slingshot — Physics & Momentum', () => {
     launchFromSlingshot(state, 0.5, 0);
     const startSpeed = state.speed;
 
-    // Simulate 40 seconds on flat ground with full Aero-Tuck (pitchY = 1)
-    for (let i = 0; i < 1600; i += 1) {
+    // Simulate 50 seconds on flat ground with full Aero-Tuck (pitchY = 1)
+    for (let i = 0; i < 2000; i += 1) {
       stepPhysics(state, { steerX: 0, pitchY: 1 }, track, 0.025);
     }
 
@@ -143,24 +146,38 @@ describe('Velocity Slingshot — Physics & Momentum', () => {
     expect(magmaMin).toBeLessThan(pineMin - 10);
   });
 
-  it('accelerates through a realistic spring catapult stroke when releasing the slingshot', () => {
+  it('launches at immediate peak speed (120-130 km/h at full pull) then decelerates via friction', () => {
     const track = createFlatTestTrack();
-    const state = createRunState('endless', 'pine-valley', 'easy', []);
 
-    beginSlingshotRelease(state, 0.85, 0.25);
+    // Check full-pull launch speeds land within [120, 130] km/h across multiple launches
+    for (let k = 0; k < 20; k += 1) {
+      const full = createRunState('endless', 'pine-valley', 'easy', []);
+      beginSlingshotRelease(full, 1, 0);
+      const kmh = full.speed * 3.6;
+      expect(kmh).toBeGreaterThanOrEqual(120);
+      expect(kmh).toBeLessThanOrEqual(130);
+    }
+
+    const state = createRunState('endless', 'pine-valley', 'easy', []);
+    beginSlingshotRelease(state, 1, 0.25);
     expect(state.phase).toBe('launching');
     expect(state.z).toBeLessThan(-1);
-    expect(state.speed).toBe(0);
+    const peakSpeed = state.speed;
+    expect(peakSpeed * 3.6).toBeGreaterThanOrEqual(120);
+    expect(peakSpeed * 3.6).toBeLessThanOrEqual(130);
 
-    // Step forward until the pouch crosses z=0 and releases the rider
+    // Step forward until the rider crosses z=0 and speed strictly decays due to friction/drag
+    let prevSpeed = peakSpeed;
     for (let i = 0; i < 40; i += 1) {
       stepPhysics(state, { steerX: 0, pitchY: 0 }, track, 0.02);
+      expect(state.speed).toBeLessThanOrEqual(prevSpeed);
+      prevSpeed = state.speed;
       if (state.phase === 'running') break;
     }
 
     expect(state.phase).toBe('running');
     expect(state.z).toBeGreaterThanOrEqual(0);
-    expect(state.speed).toBeGreaterThan(20);
+    expect(state.speed).toBeLessThan(peakSpeed);
     expect(state.launchReleaseTime).toBeGreaterThanOrEqual(0);
   });
 
@@ -819,6 +836,14 @@ describe('Velocity Slingshot — Approved Improvements (IMP-1..IMP-9)', () => {
     activatePowerUp(fast, 0, track);
     expect(fast.speed).toBeCloseTo((100 / 3.6) * TITAN_SPEED_MULT, 3);
 
+    // 150 km/h -> 120 km/h after -20%, clamped to max 80 km/h
+    const veryFast = createRunState('endless', 'pine-valley', 'easy', []);
+    veryFast.phase = 'running';
+    veryFast.speed = 150 / 3.6;
+    veryFast.slots = [{ type: 'titan', count: 1 }];
+    activatePowerUp(veryFast, 0, track);
+    expect(veryFast.speed).toBeCloseTo(TITAN_MAX_SPEED_MS, 3);
+
     // 55 km/h -> clamped to 50 km/h floor
     const nearFloor = createRunState('endless', 'pine-valley', 'easy', []);
     nearFloor.phase = 'running';
@@ -880,6 +905,17 @@ describe('Velocity Slingshot — Approved Improvements (IMP-1..IMP-9)', () => {
     stepPhysics(normLow, { steerX: 0, pitchY: 0 }, hillTrack, 0.04);
     stepPhysics(titanLow, { steerX: 0, pitchY: 0 }, hillTrack, 0.04);
     expect(titanLow.speed).toBeCloseTo(normLow.speed, 4);
+
+    // Active Titan speed must stay capped at 80 km/h even with downhill dive + rocket
+    const capped = createRunState('endless', 'pine-valley', 'easy', []);
+    capped.phase = 'running';
+    capped.z = 120;
+    capped.speed = TITAN_MAX_SPEED_MS;
+    capped.titanTimer = 4;
+    capped.rocketTimer = 3;
+    capped.superRocket = true;
+    stepPhysics(capped, { steerX: 0, pitchY: 1 }, hillTrack, 0.05);
+    expect(capped.speed).toBeCloseTo(TITAN_MAX_SPEED_MS, 3);
   });
 
   it('spawns wall hazards starting at mid-journey in medium with passable gaps and proper collision rules', () => {
@@ -1153,129 +1189,206 @@ describe('Velocity Slingshot — Approved Improvements (IMP-1..IMP-9)', () => {
     expect(dState.titanTimer).toBeGreaterThan(0);
   });
 
-  it('spawns special action tokens by difficulty cap (1/2/3), 20-30s timing, finish-line clamp, theme sharing & Endless mix', () => {
-    // Easy Level Mode: spawns Tier 1 special token between 20–30s, caps at Tier 1 even in Ring 2
+  it('spawns golden action rings after 25s (40% gate in Level Mode), enforces Easy/Medium/Difficult caps, locks after completion, and allows unlimited Endless', () => {
+    // 1. Latest uncompleted course initial load helper
+    let prog = createInitialProgress();
+    expect(getLatestUncompletedCourse(prog)).toEqual({
+      sceneId: 'pine-valley',
+      difficultyId: 'easy',
+    });
+    prog = evaluateDualUnlock(prog, 'pine-valley', 'easy').progress;
+    expect(getLatestUncompletedCourse(prog)).toEqual({
+      sceneId: 'frostbite-peak',
+      difficultyId: 'easy',
+    });
+    prog = evaluateDualUnlock(prog, 'frostbite-peak', 'easy').progress;
+    prog = evaluateDualUnlock(prog, 'scorched-canyon', 'easy').progress;
+    prog = evaluateDualUnlock(prog, 'neon-highway', 'easy').progress;
+    prog = evaluateDualUnlock(prog, 'magma-core', 'easy').progress;
+    expect(getLatestUncompletedCourse(prog)).toEqual({
+      sceneId: 'magma-core',
+      difficultyId: 'medium',
+    });
+
+    // 2. Level Mode 40% gate: NO entry ring below 2000m even at >= 100 km/h
+    const gateTrack = generateLevelTrack('pine-valley', 'easy');
+    const gateState = createRunState('level', 'pine-valley', 'easy', []);
+    gateState.phase = 'running';
+    gateState.z = 1200;
+    gateState.speed = 115 / 3.6;
+    for (let i = 0; i < 120; i += 1) {
+      gateState.speed = Math.max(gateState.speed, 115 / 3.6);
+      stepPhysics(gateState, { steerX: 0, pitchY: 0 }, gateTrack, 0.03);
+    }
+    expect(gateState.z).toBeLessThan(2000);
+    expect(gateTrack.entities.some((e) => e.kind === 'speed-ring')).toBe(false);
+
+    // At >= 2000m (40% of 5000m), Tier 1 entry ring spawns
+    gateState.z = 2050;
+    for (let i = 0; i < 160; i += 1) {
+      gateState.speed = Math.max(gateState.speed, 115 / 3.6);
+      stepPhysics(gateState, { steerX: 0, pitchY: 0 }, gateTrack, 0.03);
+      if (gateTrack.entities.some((e) => e.kind === 'speed-ring' && !e.isActionRing)) break;
+    }
+    expect(gateTrack.entities.some((e) => e.kind === 'speed-ring' && !e.isActionRing)).toBe(true);
+
+    // 3. Easy Level Mode: 25s -> Golden Action Ring 1 (NICE!) -> completes challenge, NO 2nd ring ever
     const easyTrack = generateLevelTrack('pine-valley', 'easy');
     const easyState = createRunState('level', 'pine-valley', 'easy', []);
     easyState.phase = 'running';
-    easyState.z = 120;
+    easyState.z = 2100;
     easyState.speed = SPEED_RING_FLOOR_MS[1] + 2;
     easyState.speedRingTier = 1;
     easyState.speedRingTimer = SPEED_RING_DURATION_SEC;
-    easyState.speedRingTokenSpawnAt = 22;
+    easyState.speedRingTokenSpawnAt = GOLDEN_ACTION_RING_DELAY_SEC;
 
-    easyState.speedRingElapsed = 19.5;
+    easyState.speedRingElapsed = GOLDEN_ACTION_RING_DELAY_SEC - 1;
     stepPhysics(easyState, { steerX: 0, pitchY: 0 }, easyTrack, 0.05);
-    expect(easyTrack.entities.some((e) => e.kind === 'special-action-token')).toBe(false);
+    expect(easyTrack.entities.some((e) => e.kind === 'speed-ring' && e.isActionRing)).toBe(false);
 
-    easyState.speedRingElapsed = 22.1;
+    easyState.speedRingElapsed = GOLDEN_ACTION_RING_DELAY_SEC + 0.1;
     stepPhysics(easyState, { steerX: 0, pitchY: 0 }, easyTrack, 0.05);
-    const easyToken = easyTrack.entities.find((e) => e.kind === 'special-action-token')!;
-    expect(easyToken).toBeDefined();
-    expect(easyToken.specialTier).toBe(1);
-    expect(easyToken.specialTokenId).toBe(makeSpecialTokenId('pine-valley', 1));
+    const easyActionRing = easyTrack.entities.find(
+      (e) => e.kind === 'speed-ring' && e.isActionRing,
+    )!;
+    expect(easyActionRing).toBeDefined();
+    expect(easyActionRing.specialTier).toBe(1);
+    expect(easyActionRing.specialTokenId).toBe(makeSpecialTokenId('pine-valley', 1));
 
-    // Collect it -> +1 star, stored in shared theme id
-    easyState.z = easyToken.z - 0.5;
-    easyState.x = easyToken.x;
-    easyState.y = easyToken.yOffset ?? 1.1;
+    easyState.z = easyActionRing.z - 0.5;
+    easyState.x = easyActionRing.x;
     stepPhysics(easyState, { steerX: 0, pitchY: 0 }, easyTrack, 0.04);
+    expect(easyState.phase).toBe('stunt-slowmo');
+    expect(easyState.activeSpecialActionTier).toBe(1);
     expect(easyState.runSpecialStars).toBe(1);
+    expect(easyState.speedRingTier).toBe(0);
+    expect(easyState.goldenChallengeCompleted).toBe(true);
     expect(easyState.completedSpecialTokenIds).toContain(makeSpecialTokenId('pine-valley', 1));
 
-    // Even in Ring 2 on Easy, capped at Tier 1 (already collected) -> no 2nd token spawns
+    // After completion, NO further golden ring can ever spawn on Easy
     easyState.phase = 'running';
     easyState.stuntTimer = 0;
-    easyState.speedRingTier = 2;
-    easyState.speedRingTimer = 30;
-    easyState.speedRingElapsed = 25;
-    easyState.speedRingTokenSpawned = false;
-    easyState.speedRingTokenSpawnAt = 20;
-    stepPhysics(easyState, { steerX: 0, pitchY: 0 }, easyTrack, 0.05);
-    expect(easyTrack.entities.filter((e) => e.kind === 'special-action-token')).toHaveLength(1);
+    easyState.speed = 120 / 3.6;
+    easyState.speedRingSpawnCheckTimer = 0;
+    for (let i = 0; i < 160; i += 1) {
+      easyState.speed = Math.max(easyState.speed, 120 / 3.6);
+      stepPhysics(easyState, { steerX: 0, pitchY: 0 }, easyTrack, 0.03);
+    }
+    expect(
+      easyTrack.entities.filter((e) => e.kind === 'speed-ring' && !e.consumed),
+    ).toHaveLength(0);
 
-    // Medium Level Mode: can collect 1st (Tier 1) and 2nd (Tier 2), capped before 3rd
+    // 4. Medium Level Mode: Action Ring 1 upgrades to 200+ km/h; Action Ring 2 finishes (no 3rd ring!)
     const medTrack = generateLevelTrack('pine-valley', 'medium');
+    medTrack.entities.push({
+      id: 'med-action-1',
+      kind: 'speed-ring',
+      isActionRing: true,
+      z: 2202,
+      x: 0,
+      width: 3.6,
+      ringTier: 1,
+      specialTier: 1,
+      specialTokenId: makeSpecialTokenId('pine-valley', 1),
+      specialSceneId: 'pine-valley',
+    });
     const medState = createRunState('level', 'pine-valley', 'medium', []);
     medState.phase = 'running';
-    medState.z = 200;
-    medState.speedRingTier = 2;
-    medState.speedRingTimer = 30;
-    medState.speedRingElapsed = 24;
-    medState.speedRingTokenSpawnAt = 22;
-    medState.runCollectedSpecialTiers = [1];
-    medState.speed = SPEED_RING_FLOOR_MS[2];
-    stepPhysics(medState, { steerX: 0, pitchY: 0 }, medTrack, 0.05);
-    const medToken = medTrack.entities.find((e) => e.kind === 'special-action-token');
-    expect(medToken?.specialTier).toBe(2);
-    expect(medToken?.specialTokenId).toBe(makeSpecialTokenId('pine-valley', 2));
+    medState.z = 2200;
+    medState.speedRingTier = 1;
+    medState.speedRingTimer = 5;
+    medState.speed = SPEED_RING_FLOOR_MS[1];
+    stepPhysics(medState, { steerX: 0, pitchY: 0 }, medTrack, 0.04);
+    expect(medState.activeSpecialActionTier).toBe(1);
+    expect(medState.speedRingTier).toBe(2);
+    expect(medState.speedRingTimer).toBeCloseTo(SPEED_RING_DURATION_SEC, 2);
+    expect(medState.speed).toBeGreaterThanOrEqual(SPEED_RING_FLOOR_MS[2]);
+    expect(medState.goldenChallengeCompleted).toBe(false);
 
-    // Difficult Level Mode: can collect Tier 3 token
+    medState.phase = 'running';
+    medState.stuntTimer = 0;
+    medTrack.entities.push({
+      id: 'med-action-2',
+      kind: 'speed-ring',
+      isActionRing: true,
+      z: medState.z + 2,
+      x: medState.x,
+      width: 3.6,
+      ringTier: 2,
+      specialTier: 2,
+      specialTokenId: makeSpecialTokenId('pine-valley', 2),
+      specialSceneId: 'pine-valley',
+    });
+    stepPhysics(medState, { steerX: 0, pitchY: 0 }, medTrack, 0.04);
+    expect(medState.activeSpecialActionTier).toBe(2);
+    expect(medState.speedRingTier).toBe(0);
+    expect(medState.goldenChallengeCompleted).toBe(true);
+    expect(medState.runSpecialStars).toBe(2);
+
+    // 5. Difficult Level Mode: chains 1 -> 200+ -> 2 -> 300+ -> 3 -> complete!
     const diffTrack = generateLevelTrack('pine-valley', 'difficult');
     const diffState = createRunState('level', 'pine-valley', 'difficult', []);
     diffState.phase = 'running';
-    diffState.z = 300;
-    diffState.speedRingTier = 3;
-    diffState.speedRingTimer = 30;
-    diffState.speedRingElapsed = 24;
-    diffState.speedRingTokenSpawnAt = 22;
-    diffState.runCollectedSpecialTiers = [1, 2];
-    diffState.speed = SPEED_RING_FLOOR_MS[3];
-    stepPhysics(diffState, { steerX: 0, pitchY: 0 }, diffTrack, 0.05);
-    const diffToken = diffTrack.entities.find((e) => e.kind === 'special-action-token');
-    expect(diffToken?.specialTier).toBe(3);
-    expect(diffToken?.specialTokenId).toBe(makeSpecialTokenId('pine-valley', 3));
-
-    // Journey calculation: entering a ring close to 5,000m clamps spawn time so token arrives before finish
-    const lateTrack = generateLevelTrack('pine-valley', 'easy');
-    lateTrack.entities.push({
-      id: 'late-ring',
-      kind: 'speed-ring',
-      z: 4602,
-      x: 0,
-      width: 3.4,
-      ringTier: 1,
-    });
-    const lateState = createRunState('level', 'pine-valley', 'easy', []);
-    lateState.phase = 'running';
-    lateState.z = 4600;
-    lateState.speed = SPEED_RING_FLOOR_MS[1];
-    stepPhysics(lateState, { steerX: 0, pitchY: 0 }, lateTrack, 0.05);
-    expect(lateState.speedRingTier).toBe(1);
-    expect(lateState.speedRingTokenSpawnAt).toBeLessThan(20);
-    lateState.speedRingElapsed = lateState.speedRingTokenSpawnAt + 0.1;
-    stepPhysics(lateState, { steerX: 0, pitchY: 0 }, lateTrack, 0.05);
-    const lateToken = lateTrack.entities.find((e) => e.kind === 'special-action-token');
-    expect(lateToken).toBeDefined();
-    expect(lateToken!.z).toBeLessThan(lateTrack.totalDistanceM!);
-
-    // Endless Mode: mixes tiers & tracks per-tier counts
-    const endTrack = createFlatTestTrack();
-    endTrack.difficultyId = 'difficult';
-    const endState = createRunState('endless', 'pine-valley', 'difficult', []);
-    endState.phase = 'running';
-    endState.z = 500;
-    endState.speed = SPEED_RING_FLOOR_MS[1];
-    for (const tier of [1, 1, 2, 3] as const) {
-      const id = `end-spec-${tier}-${Math.random()}`;
-      endTrack.entities.push({
-        id,
-        kind: 'special-action-token',
-        z: endState.z + 1,
-        x: endState.x,
-        yOffset: 1.1,
-        width: 2.5,
+    diffState.z = 2200;
+    diffState.speedRingTier = 1;
+    diffState.speedRingTimer = 5;
+    diffState.speed = SPEED_RING_FLOOR_MS[1];
+    for (const tier of [1, 2, 3] as const) {
+      diffState.phase = 'running';
+      diffState.stuntTimer = 0;
+      diffTrack.entities.push({
+        id: `diff-action-${tier}`,
+        kind: 'speed-ring',
+        isActionRing: true,
+        z: diffState.z + 2,
+        x: diffState.x,
+        width: 3.6,
+        ringTier: tier,
         specialTier: tier,
         specialTokenId: makeSpecialTokenId('pine-valley', tier),
         specialSceneId: 'pine-valley',
       });
+      stepPhysics(diffState, { steerX: 0, pitchY: 0 }, diffTrack, 0.04);
+      expect(diffState.activeSpecialActionTier).toBe(tier);
+      if (tier < 3) {
+        expect(diffState.speedRingTier).toBe(tier + 1);
+        expect(diffState.goldenChallengeCompleted).toBe(false);
+      } else {
+        expect(diffState.speedRingTier).toBe(0);
+        expect(diffState.goldenChallengeCompleted).toBe(true);
+      }
+    }
+    expect(diffState.runSpecialStars).toBe(3);
+
+    // 6. Endless Mode (even on Easy!): NO 40% gate, chains all the way to Tier 3 without locking out!
+    const endTrack = createFlatTestTrack();
+    endTrack.difficultyId = 'easy';
+    const endState = createRunState('endless', 'pine-valley', 'easy', []);
+    endState.phase = 'running';
+    endState.z = 200;
+    endState.speed = SPEED_RING_FLOOR_MS[1];
+    for (const tier of [1, 2, 3] as const) {
       endState.phase = 'running';
       endState.stuntTimer = 0;
-      endState.y = 1.1;
+      endTrack.entities.push({
+        id: `end-action-${tier}`,
+        kind: 'speed-ring',
+        isActionRing: true,
+        z: endState.z + 2,
+        x: endState.x,
+        width: 3.6,
+        ringTier: tier,
+        specialTier: tier,
+        specialTokenId: makeSpecialTokenId('pine-valley', tier),
+        specialSceneId: 'pine-valley',
+      });
       stepPhysics(endState, { steerX: 0, pitchY: 0 }, endTrack, 0.04);
+      expect(endState.activeSpecialActionTier).toBe(tier);
     }
-    expect(endState.runSpecialStars).toBe(4);
-    expect(endState.runSpecialTierCounts).toEqual({ 1: 2, 2: 1, 3: 1 });
+    expect(endState.goldenChallengeCompleted).toBe(false);
+    expect(endState.runHighestSpeedRingTier).toBe(3);
+    expect(endState.runSpecialStars).toBe(3);
+    expect(endState.runSpecialTierCounts).toEqual({ 1: 1, 2: 1, 3: 1 });
   });
 
   it('computes next level progression under Dual Unlock and sets Nice/Awesome/Legendary callout tiers', () => {
@@ -1330,5 +1443,62 @@ describe('Velocity Slingshot — Approved Improvements (IMP-1..IMP-9)', () => {
       expect(state.phase).toBe('running');
       expect(state.activeSpecialActionTier).toBe(0);
     }
+  });
+
+  it('keeps road slope and curve continuous approaching and past the 5 km Level Mode finish', () => {
+    const track = generateLevelTrack('pine-valley', 'medium');
+    const endZ = track.totalDistanceM!;
+    let prevSlope = sampleTrackAt(track, endZ - 100).slopeDeg;
+    let prevPath = sampleRoadPathAt(track, endZ - 100);
+    for (let z = endZ - 99; z <= endZ + 60; z += 1) {
+      const slope = sampleTrackAt(track, z).slopeDeg;
+      const path = sampleRoadPathAt(track, z);
+      // No sudden slope cliff/kink (at 4935, 4965, or 5000m)
+      expect(Math.abs(slope - prevSlope)).toBeLessThan(2.5);
+      // No sudden lateral kink or tangent jump
+      expect(Math.abs(path.centerX - prevPath.centerX)).toBeLessThan(0.5);
+      expect(Math.abs(path.dxDz - prevPath.dxDz)).toBeLessThan(0.08);
+      prevSlope = slope;
+      prevPath = path;
+    }
+    const finishPath = sampleRoadPathAt(track, endZ);
+    expect(finishPath.centerX).toBeCloseTo(0, 5);
+    expect(finishPath.dxDz).toBeCloseTo(0, 5);
+    expect(sampleTrackAt(track, endZ).slopeDeg).toBeCloseTo(18, 5);
+  });
+
+  it('waits at least 15 seconds before spawning another golden entry ring', () => {
+    const track = createConstantSlopeTrack(14);
+    const state = createRunState('endless', 'pine-valley', 'difficult', []);
+    state.phase = 'running';
+    state.z = 120;
+    state.speed = 115 / 3.6;
+
+    // Wait for first ring to spawn
+    for (let i = 0; i < 160; i += 1) {
+      state.speed = Math.max(state.speed, 115 / 3.6);
+      stepPhysics(state, { steerX: 0, pitchY: 0 }, track, 0.03);
+      if (track.entities.some((e) => e.kind === 'speed-ring')) break;
+    }
+    const firstRing = track.entities.find((e) => e.kind === 'speed-ring');
+    expect(firstRing).toBeDefined();
+
+    // Mark first ring passed/consumed without entering it
+    firstRing!.consumed = true;
+
+    // For 14.5 seconds, NO second golden ring should spawn
+    for (let i = 0; i < 290; i += 1) {
+      state.speed = Math.max(state.speed, 115 / 3.6);
+      stepPhysics(state, { steerX: 0, pitchY: 0 }, track, 0.05);
+    }
+    expect(track.entities.filter((e) => e.kind === 'speed-ring')).toHaveLength(1);
+
+    // After passing the 15s cooldown, a second golden ring can spawn
+    for (let i = 0; i < 120; i += 1) {
+      state.speed = Math.max(state.speed, 115 / 3.6);
+      stepPhysics(state, { steerX: 0, pitchY: 0 }, track, 0.05);
+      if (track.entities.filter((e) => e.kind === 'speed-ring').length >= 2) break;
+    }
+    expect(track.entities.filter((e) => e.kind === 'speed-ring').length).toBeGreaterThanOrEqual(2);
   });
 });

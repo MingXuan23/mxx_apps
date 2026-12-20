@@ -233,6 +233,8 @@ export interface TrackEntity {
   specialTokenId?: string;
   /** Theme scene id for a special action token. */
   specialSceneId?: SceneId;
+  /** True when this speed-ring is a 25s Golden Action Ring carrying a golden action token inside. */
+  isActionRing?: boolean;
 }
 
 export interface BridgeSection {
@@ -442,6 +444,8 @@ export interface ActiveRunState {
   completedSpecialTokenIds: string[];
   activeSpecialActionLabel: string | null;
   activeSpecialActionTier: 0 | SpeedRingTier;
+  goldenChallengeCompleted: boolean;
+  runHighestSpeedRingTier: 0 | SpeedRingTier;
   /** Power-up tray (max 3 slots, max 5 each). */
   slots: PowerUpSlot[];
   pendingMysteryBox: PendingMysteryBox | null;
