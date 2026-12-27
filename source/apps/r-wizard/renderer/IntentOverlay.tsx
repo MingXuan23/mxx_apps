@@ -76,7 +76,10 @@ export function IntentOverlay({
               ? 1 + (enemy.allyDmgBuffPct ?? 0) / 100
               : 1),
         );
-        const ultraDisplay = Math.round(enemy.ultraDmg * (enemy.enraged ? 1.25 : 1));
+        const ultraDisplay =
+          rank === 'boss' || rank === 'elite'
+            ? `${Math.round(dmgDisplay * 5)}+${rank === 'boss' ? 25 : 15}%`
+            : Math.round(enemy.ultraDmg * (enemy.enraged ? 1.25 : 1));
 
         return (
           <div key={enemy.uid}>
@@ -104,21 +107,20 @@ export function IntentOverlay({
                     <Snowflake className="h-3 w-3" />
                     FRZ
                   </span>
+                ) : def?.traits.includes('boomer') ? (
+                  <span className="inline-flex animate-pulse items-center gap-0.5 rounded-full border border-amber-300 bg-rose-600 px-2 py-0.5 text-[11px] font-black text-white shadow-[0_0_12px_rgba(225,29,72,0.85)]">
+                    💣 {enemy.boomCountdown ?? def.boomCountdown ?? 3}
+                  </span>
                 ) : isUltraReady ? (
-                  <span className="inline-flex animate-pulse items-center gap-0.5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white shadow-[0_0_10px_rgba(225,29,72,0.85)]">
-                    <Skull className="h-3 w-3" />
-                    {ultraDisplay}!
+                  <span className="inline-flex animate-pulse items-center gap-1 rounded-full border-2 border-amber-200 bg-rose-600 px-2.5 py-0.5 text-[11px] font-black text-white shadow-[0_0_14px_rgba(225,29,72,0.95)]">
+                    <Skull className="h-3.5 w-3.5" />
+                    ULTRA {ultraDisplay}!
                   </span>
                 ) : isCharging ? (
-                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-500/95 px-1.5 py-0.5 text-[10px] font-extrabold text-slate-950 shadow">
-                    <span className="inline-flex items-center gap-0.5">
-                      <Hourglass className="h-2.5 w-2.5" />
-                      {enemy.chargeRemaining}
-                    </span>
-                    <span className="inline-flex items-center gap-0.5 text-rose-950">
-                      <Skull className="h-2.5 w-2.5" />
-                      {ultraDisplay}
-                    </span>
+                  <span className="inline-flex animate-pulse items-center gap-1 rounded-full border-2 border-rose-600 bg-amber-400 px-2.5 py-0.5 text-[11px] font-black text-slate-950 shadow-[0_0_10px_rgba(251,191,36,0.9)]">
+                    <Hourglass className="h-3 w-3" />
+                    <span>{enemy.chargeRemaining}r</span>
+                    <span className="text-rose-800">→ {ultraDisplay}</span>
                   </span>
                 ) : enemy.intent === 'small_spell' ? (
                   <span className="inline-flex items-center gap-0.5 rounded-full bg-violet-500/90 px-1.5 py-0.5 text-[10px] font-bold text-white shadow">

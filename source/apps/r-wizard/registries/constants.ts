@@ -17,14 +17,14 @@ export const STANDBY_SIZE = 10;
 export const INITIAL_UNLOCKED_TILES = 9;
 export const MAX_UNLOCKED_TILES = 25;
 
-/** Base Wizard starting stats (v3.2 rebalanced). */
-export const WIZARD_BASE_HP = 75;
-export const WIZARD_BASE_POWER = 7;
-export const WIZARD_BASE_DEFENCE = 0;
-export const WIZARD_BASE_LUCK = 5;
-export const WIZARD_BASE_MANA_LIMIT = 8;
+/** Base Wizard starting stats (rebalanced stronger base). */
+export const WIZARD_BASE_HP = 120;
+export const WIZARD_BASE_POWER = 12;
+export const WIZARD_BASE_DEFENCE = 2;
+export const WIZARD_BASE_LUCK = 8;
+export const WIZARD_BASE_MANA_LIMIT = 12;
 export const MAX_WIZARD_LUCK = 100;
-export const WIZARD_BASE_CRIT_CHANCE = 5;
+export const WIZARD_BASE_CRIT_CHANCE = 10;
 export const WIZARD_BASE_CRIT_DMG = 150;
 export const WIZARD_BASE_REELS = 3;
 export const WIZARD_MAX_REELS = 5;
@@ -52,10 +52,10 @@ export const ABSOLUTE_MAX_ROLL = 9;
 
 /** Same-element default multipliers (when no item overrides them). */
 export const SAME_ELEMENT_DEFAULT_MULT: Readonly<Record<2 | 3 | 4 | 5, number>> = {
-  2: 1.2,
-  3: 1.5,
-  4: 2.0,
-  5: 3.0,
+  2: 1.5,
+  3: 2.0,
+  4: 3.0,
+  5: 5.0,
 };
 
 /** Slot machine weighting constants (General always keeps floor; elemental items scale higher). */
@@ -78,15 +78,21 @@ export const OVERLOAD_GAIN_MINION_KILL = 25;
 export const OVERLOAD_GAIN_NORMAL_KILL = 35;
 export const OVERLOAD_GAIN_ELITE_KILL = 60;
 export const OVERLOAD_GAIN_BOSS_KILL = 90;
-export const OVERLOAD_MANA_LIMIT_GAIN = 2;
+export const OVERLOAD_MANA_LIMIT_GAIN = 4;
+export const OVERLOAD_HEAL_PCT = 0.2;
 
 /**
  * Escalating Overload threshold:
- * 0 -> 100, 1 -> 180, 2 -> 290, 3 -> 430, 4 -> 600, 5 -> 800, ...
+ * Easier first 10 overloads (0..9 -> 60, 80, 102, 128, 156, 188, 222, 260, 300, 344)
+ * Steeper scaling after overload 10 (10+) where higher-tier rewards unlock.
  */
 export function getOverloadThreshold(overloadCount: number): number {
   const c = Math.max(0, Math.floor(overloadCount));
-  return Math.round(100 + c * 65 + c * c * 15);
+  if (c <= 9) {
+    return Math.round(60 + c * 18 + c * c * 1.5);
+  }
+  const over = c - 9;
+  return Math.round(344 + over * 85 + over * over * 20);
 }
 
 /**

@@ -196,14 +196,18 @@ export function evaluateV3Spin(
     countsByElem[r.element] = (countsByElem[r.element] ?? 0) + 1;
   }
   const distinctCategories = Object.keys(countsByElem) as SpellElement[];
-  const distinctCount = distinctCategories.length;
+  const distinctElementCount = distinctCategories.filter((c) => c !== 'general').length;
+  const hasGeneral = distinctCategories.includes('general');
 
-  // 1. CHAOS (HIGHEST PRIORITY): requires any T3–T5 General item AND 3+ distinct non-fizzle categories
+  // 1. CHAOS (HIGHEST PRIORITY): requires any T3–T5 General item AND distinct non-fizzle elements
+  //    - 5 Pure Chaos: 4 distinct elements (fire, ice, electric, earth) + general
+  //    - 4 Pure Chaos: 4 distinct elements (fire, ice, electric, earth)
+  //    - 3 Chaos: 3 distinct elements
   let chaosTier: 0 | 3 | 4 | 5 = 0;
-  if (derived.chaosEnabled && distinctCount >= 3) {
-    if (distinctCount >= 5) chaosTier = 5;
-    else if (distinctCount === 4) chaosTier = 4;
-    else chaosTier = 3;
+  if (derived.chaosEnabled) {
+    if (distinctElementCount >= 4 && hasGeneral) chaosTier = 5;
+    else if (distinctElementCount >= 4) chaosTier = 4;
+    else if (distinctElementCount >= 3) chaosTier = 3;
   }
 
   // 2. Same-element groups (with optional item override removing default mult)
@@ -314,7 +318,7 @@ export function evaluateV3Spin(
   let estimatedPreviewText = 'All reels fizzled (0)!';
   if (chaosTier >= 3) {
     const meta = CHAOS_BY_TIER[chaosTier as 3 | 4 | 5];
-    estimatedPreviewText = `🌀 ${meta.name} — ${chaosTier >= 4 ? 'DIRECT HP (Ignores Shield)!' : 'Strongest effect ×2'}`;
+    estimatedPreviewText = `🌀 ${meta.name} — ${chaosTier >= 4 ? 'DIRECT HP (Ignores Shield)!' : `Strongest effect ×${meta.multiplier}`}`;
   } else if (hasSacrificeUltra) {
     estimatedPreviewText = `🔥 ${releaseTitle} — Sacrifices lowest T1–T3 item!`;
   } else if (reactions.length > 0) {

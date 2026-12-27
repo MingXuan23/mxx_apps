@@ -108,8 +108,8 @@ function makeReel(index: number, element: SlotReel['element'], rolledNumber: num
 }
 
 describe('R Wizard v3.0 — Registries & General Item Authority', () => {
-  it('has 30 simplified permanent items and 15 compact spells', () => {
-    expect(ITEMS).toHaveLength(30);
+  it('has 58 permanent items and 15 compact spells', () => {
+    expect(ITEMS).toHaveLength(58);
     expect(SPELLS).toHaveLength(15);
   });
 
@@ -193,12 +193,12 @@ describe('R Wizard v3.0 — Element + Number (0–9) Roll Ranges', () => {
 });
 
 describe('R Wizard v3.0 — Same-Element Scaling, Overrides & Chaos Priority', () => {
-  it('applies default same-element multipliers (2->1.2, 3->1.5, 4->2, 5->3)', () => {
+  it('applies default same-element multipliers (2->1.5, 3->2, 4->3, 5->5)', () => {
     const run = makeBattleRun();
-    expect(evaluateV3Spin(run, [makeReel(0, 'ice', 2), makeReel(1, 'ice', 2)]).sameElementGroups.ice?.multiplier).toBe(1.2);
-    expect(evaluateV3Spin(run, [makeReel(0, 'ice', 2), makeReel(1, 'ice', 2), makeReel(2, 'ice', 2)]).sameElementGroups.ice?.multiplier).toBe(1.5);
-    expect(evaluateV3Spin(run, [makeReel(0, 'ice', 2), makeReel(1, 'ice', 2), makeReel(2, 'ice', 2), makeReel(3, 'ice', 2)]).sameElementGroups.ice?.multiplier).toBe(2);
-    expect(evaluateV3Spin(run, [makeReel(0, 'ice', 2), makeReel(1, 'ice', 2), makeReel(2, 'ice', 2), makeReel(3, 'ice', 2), makeReel(4, 'ice', 2)]).sameElementGroups.ice?.multiplier).toBe(3);
+    expect(evaluateV3Spin(run, [makeReel(0, 'ice', 2), makeReel(1, 'ice', 2)]).sameElementGroups.ice?.multiplier).toBe(1.5);
+    expect(evaluateV3Spin(run, [makeReel(0, 'ice', 2), makeReel(1, 'ice', 2), makeReel(2, 'ice', 2)]).sameElementGroups.ice?.multiplier).toBe(2);
+    expect(evaluateV3Spin(run, [makeReel(0, 'ice', 2), makeReel(1, 'ice', 2), makeReel(2, 'ice', 2), makeReel(3, 'ice', 2)]).sameElementGroups.ice?.multiplier).toBe(3);
+    expect(evaluateV3Spin(run, [makeReel(0, 'ice', 2), makeReel(1, 'ice', 2), makeReel(2, 'ice', 2), makeReel(3, 'ice', 2), makeReel(4, 'ice', 2)]).sameElementGroups.ice?.multiplier).toBe(5);
   });
 
   it('lets Ember Ring remove default 2-Fire ×1.2 and replace with override special', () => {
@@ -345,7 +345,7 @@ describe('R Wizard v3.0 — Smart AUTO, Overload, Shop & Special Room', () => {
   });
 
   it('Overload threshold escalates and Wave Clear reuses current odds without incrementing', () => {
-    expect(getOverloadThreshold(0)).toBe(100);
+    expect(getOverloadThreshold(0)).toBe(60);
     expect(getOverloadThreshold(1)).toBeGreaterThan(getOverloadThreshold(0));
     expect(getOverloadThreshold(2)).toBeGreaterThan(getOverloadThreshold(1));
     expect(getOverloadTierOdds(3)[4]).toBeGreaterThan(getOverloadTierOdds(0)[4]);
@@ -391,10 +391,10 @@ describe('R Wizard v3.0 — Smart AUTO, Overload, Shop & Special Room', () => {
   });
 
   it('scales Shop stat cap per stage, offers 5 Forge replacements, and uses Luck odds', () => {
-    expect(WIZARD_BASE_HP).toBe(75);
-    expect(WIZARD_BASE_POWER).toBe(7);
-    expect(WIZARD_BASE_CRIT_CHANCE).toBe(5);
-    expect(WIZARD_BASE_LUCK).toBe(5);
+    expect(WIZARD_BASE_HP).toBe(120);
+    expect(WIZARD_BASE_POWER).toBe(12);
+    expect(WIZARD_BASE_CRIT_CHANCE).toBe(10);
+    expect(WIZARD_BASE_LUCK).toBe(8);
 
     expect(getStageStatUpgradeCap(1)).toBe(2);
     expect(getStageStatUpgradeCap(2)).toBe(4);
@@ -491,7 +491,7 @@ describe('R Wizard v3.0 — Smart AUTO, Overload, Shop & Special Room', () => {
     // Plain 2x same-element does NOT require manual pause in AUTO
     const twoSame = evaluateV3Spin(run, [makeReel(0, 'ice', 2), makeReel(1, 'ice', 2)]);
     expect(twoSame.requiresManualRelease).toBe(false);
-    expect(twoSame.sameElementGroups.ice?.multiplier).toBe(1.2);
+    expect(twoSame.sameElementGroups.ice?.multiplier).toBe(1.5);
 
     // Standby supports 10 slots
     expect(startNewRun(1).standbyGrid).toHaveLength(10);

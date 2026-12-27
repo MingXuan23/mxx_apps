@@ -18,6 +18,7 @@ import { CuteBattleStage } from './components/CuteBattleStage';
 import { HudBar } from './components/HudBar';
 import { ItemActionSheet } from './components/ItemActionSheet';
 import { ItemSelectionModal } from './components/ItemSelectionModal';
+import { OverloadChoiceModal } from './components/OverloadChoiceModal';
 import { ShopModal } from './components/ShopModal';
 import { SlotMachinePanel } from './components/SlotMachinePanel';
 import { SpecialReleaseOverlay } from './components/SpecialReleaseOverlay';
@@ -25,6 +26,8 @@ import { SpecialRoomModal } from './components/SpecialRoomModal';
 import {
   autoArrangeGrid,
   clearActiveRun,
+  cloneActiveGrid,
+  cloneStandbyGrid,
   computeCategoryWeights,
   computeRoundPreviewBreakdown,
   computeWizardDerivedStats,
@@ -88,6 +91,11 @@ export default function RWizardApp({ storage }: MiniAppProps) {
   const [recentlyUnlocked, setRecentlyUnlocked] = useState<GridCoord1[]>([]);
   const [overflowItems, setOverflowItems] = useState<GridItemInstance[] | null>(null);
   const [overflowSelectedUids, setOverflowSelectedUids] = useState<Set<string>>(new Set());
+  const [endlessBoostStat, setEndlessBoostStat] = useState<'power' | 'maxHp' | 'defence'>('power');
+  const [preAutoSnapshot, setPreAutoSnapshot] = useState<{
+    activeGrid: (GridItemInstance | null)[][];
+    standbyGrid: (GridItemInstance | null)[];
+  } | null>(null);
 
   const [spinSequence, setSpinSequence] = useState(0);
   const [isDrumRolling, setIsDrumRolling] = useState(false);
@@ -261,6 +269,7 @@ export default function RWizardApp({ storage }: MiniAppProps) {
     setRunMenuOpen(false);
     setCompendiumOpen(false);
     setRecentlyUnlocked([]);
+    setPreAutoSnapshot(null);
     setIsDrumRolling(false);
     setIsResolvingAnim(false);
     setAnimationEvents(EMPTY_EVENTS);
@@ -477,6 +486,12 @@ export default function RWizardApp({ storage }: MiniAppProps) {
         const smartTarget = selectSmartAutoTarget(run);
         handleCast(smartTarget);
       }, calcHoldDelay);
+    } else if (run.phase === 'await_release' && run.slotState && prefs.autoMode === 2) {
+      // AUTO 2: automatically confirm & release special/ultra/chaos tap!
+      autoTimerRef.current = window.setTimeout(() => {
+        autoTimerRef.current = null;
+        handleReleaseSpecial();
+      }, calcHoldDelay);
     }
 
     return () => {
@@ -487,6 +502,7 @@ export default function RWizardApp({ storage }: MiniAppProps) {
     };
   }, [
     prefs.autoSpin,
+    prefs.autoMode,
     prefs.speedMultiplier,
     hydrated,
     run,
@@ -499,6 +515,7 @@ export default function RWizardApp({ storage }: MiniAppProps) {
     inspectingSlot,
     handleSpin,
     handleCast,
+    handleReleaseSpecial,
     showToast,
   ]);
 
@@ -613,7 +630,12 @@ export default function RWizardApp({ storage }: MiniAppProps) {
   const wizardBarTotal = Math.max(1, run.wizard.maxHp, shownWizardHp + shownWizardShield);
   const hpSegPct = Math.max(0, Math.min(100, (shownWizardHp / wizardBarTotal) * 100));
   const shieldSegPct = Math.max(0, Math.min(100 - hpSegPct, (shownWizardShield / wizardBarTotal) * 100));
+  const showOverloadChoice =
+    Boolean(run.pendingOverloadChoices && run.pendingOverloadChoices.length > 0) &&
+    !isDrumRolling &&
+    !isResolvingAnim;
   const showItemSelect =
+    !showOverloadChoice &&
     (run.phase === 'draft' || run.phase === 'item_select') &&
     run.pendingSelection !== null &&
     !isDrumRolling &&
@@ -652,6 +674,7 @@ export default function RWizardApp({ storage }: MiniAppProps) {
             wizardHp={run.wizard.hp}
             wizardMaxHp={run.wizard.maxHp}
             wizardItems={activeRelics}
+            chaosOrb={run.chaosOrb}
             enemies={run.enemies}
             selectedTargetUid={selectedTargetUid}
             onSelectTarget={(uid) => {
@@ -782,13 +805,25 @@ export default function RWizardApp({ storage }: MiniAppProps) {
             reelCount={derivedStats.reelCount}
             chaosEnabled={derivedStats.chaosEnabled}
             autoSpin={prefs.autoSpin}
+            autoMode={prefs.autoMode ?? (prefs.autoSpin ? 1 : 0)}
             speedMultiplier={prefs.speedMultiplier}
             spinSequence={spinSequence}
             canInteract={!isDrumRolling && !isResolvingAnim}
             onSpin={handleSpin}
             onCast={() => handleCast()}
             onReleaseSpecial={handleReleaseSpecial}
-            onToggleAuto={() => updatePrefs({ autoSpin: !prefs.autoSpin })}
+            onToggleAuto={() => {
+              const cur: 0 | 1 | 2 = prefs.autoMode ?? (prefs.autoSpin ? 1 : 0);
+              const next: 0 | 1 | 2 = cur === 0 ? 1 : cur === 1 ? 2 : 0;
+              updatePrefs({ autoMode: next, autoSpin: next > 0 });
+              showToast(
+                next === 2
+                  ? 'AUTO 2: Auto-releasing Specials!'
+                  : next === 1
+                    ? 'AUTO 1: Pauses on Specials'
+                    : 'AUTO OFF',
+              );
+            }}
             onOpenBag={() => {
               soundEngine.unlock();
               setSelectedSlot(null);
@@ -801,6 +836,19 @@ export default function RWizardApp({ storage }: MiniAppProps) {
             onSpinAnimationDone={handleSpinAnimationDone}
           />
         </section>
+
+        {/* Overload 1-of-3 Choice Modal */}
+        {showOverloadChoice && run.pendingOverloadChoices && (
+          <OverloadChoiceModal
+            overloadCount={run.overloadCount}
+            choices={run.pendingOverloadChoices}
+            onPick={(choiceId) => {
+              soundEngine.unlock();
+              const events = dispatchAction({ type: 'chooseOverloadReward', choiceId });
+              if (events) soundEngine.playEffect('shopBuy');
+            }}
+          />
+        )}
 
         {/* Starter / Overload / Wave Clear Item Selection Modal */}
         {showItemSelect && run.pendingSelection && (
@@ -924,6 +972,22 @@ export default function RWizardApp({ storage }: MiniAppProps) {
               setSelectedSlot(slot);
               setInspectingSlot(slot);
             }}
+            canUndoAuto={preAutoSnapshot !== null}
+            onUndoAuto={() => {
+              if (!preAutoSnapshot) return;
+              soundEngine.unlock();
+              const events = dispatchAction({
+                type: 'restoreGrids',
+                activeGrid: preAutoSnapshot.activeGrid,
+                standbyGrid: preAutoSnapshot.standbyGrid,
+              });
+              if (events) {
+                setPreAutoSnapshot(null);
+                setSelectedSlot(null);
+                soundEngine.playEffect('place');
+                showToast('Restored previous arrangement');
+              }
+            }}
             onAutoArrange={() => {
               soundEngine.unlock();
               const check = autoArrangeGrid(run);
@@ -938,8 +1002,13 @@ export default function RWizardApp({ storage }: MiniAppProps) {
                 setOverflowSelectedUids(new Set(check.overflowItems.map((i) => i.uid)));
                 return check.overflowItems;
               }
+              const snapshot = {
+                activeGrid: cloneActiveGrid(run.activeGrid),
+                standbyGrid: cloneStandbyGrid(run.standbyGrid),
+              };
               const events = dispatchAction({ type: 'autoArrangeGrid' });
               if (events) {
+                setPreAutoSnapshot(snapshot);
                 soundEngine.playEffect('autoArrange');
                 showToast(
                   check.overflowItems.length > 0
@@ -955,11 +1024,13 @@ export default function RWizardApp({ storage }: MiniAppProps) {
               soundEngine.unlock();
               setSelectedSlot(null);
               setInspectingSlot(null);
+              setPreAutoSnapshot(null);
               dispatchAction({ type: 'finishPrep' });
             }}
             onClosePeek={() => {
               setSelectedSlot(null);
               setInspectingSlot(null);
+              setPreAutoSnapshot(null);
               setBagOpen(false);
             }}
           />
@@ -1003,10 +1074,41 @@ export default function RWizardApp({ storage }: MiniAppProps) {
               <p className="mt-1 text-xs font-bold text-[#6b5344]">
                 Victory in {run.totalTurnsRun ?? run.turn} turns.
               </p>
-              <div className="mt-4 space-y-2">
+              <div className="mt-3 rounded-2xl border-2 border-[#3b2f2f]/30 bg-[#fdf6e3] p-2.5 text-left">
+                <p className="text-[10px] font-black text-[#5b21b6] uppercase">
+                  Endless Bonus: 100% Heal · Clear Shield · +300💎 · +8 Mana
+                </p>
+                <p className="mt-0.5 text-[9px] font-bold text-[#6b5344]">
+                  All base stats (Power/HP/Def) +20%. Pick one to boost to +50%:
+                </p>
+                <div className="mt-2 grid grid-cols-3 gap-1.5">
+                  {([
+                    { id: 'power', label: 'Power', ico: '⚔️' },
+                    { id: 'maxHp', label: 'Max HP', ico: '❤️' },
+                    { id: 'defence', label: 'Defence', ico: '🛡️' },
+                  ] as const).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setEndlessBoostStat(opt.id)}
+                      className={`rounded-xl border-2 px-2 py-1.5 text-[10px] font-black transition ${
+                        endlessBoostStat === opt.id
+                          ? 'border-[#3b2f2f] bg-[#fde047] text-[#3b2f2f]'
+                          : 'border-[#c7b192] bg-[#f5e6c8] text-[#6b5344]'
+                      }`}
+                    >
+                      {opt.ico} {opt.label}
+                      <span className="block text-[8px]">
+                        {endlessBoostStat === opt.id ? '+50%' : '+20%'}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="mt-3 space-y-2">
                 <button
                   type="button"
-                  onClick={() => dispatchAction({ type: 'enterEndless' })}
+                  onClick={() => dispatchAction({ type: 'enterEndless', boostStat: endlessBoostStat })}
                   className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border-2 border-[#3b2f2f] border-b-4 bg-[#facc15] text-xs font-black text-[#3b2f2f] uppercase active:translate-y-0.5"
                 >
                   <Trophy className="h-4 w-4" />

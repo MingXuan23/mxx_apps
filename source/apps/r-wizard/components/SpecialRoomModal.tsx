@@ -233,7 +233,15 @@ export function SpecialRoomModal({
                     <p className="text-center text-xs font-black text-[#3b2f2f]">
                       Pick 1 of {room.forgeChoices.length} replacements:
                     </p>
-                    {room.forgeChoices.map((c) => {
+                    {[...room.forgeChoices]
+                      .sort((a, b) => {
+                        const defA = getItemDef(a.itemId);
+                        const defB = getItemDef(b.itemId);
+                        const diff = (defB?.tier ?? 0) - (defA?.tier ?? 0);
+                        if (diff !== 0) return diff;
+                        return (defA?.name ?? '').localeCompare(defB?.name ?? '');
+                      })
+                      .map((c) => {
                       const def = getItemDef(c.itemId);
                       if (!def) return null;
                       const cat = CATEGORY_LIGHT_META[def.category];
@@ -274,7 +282,15 @@ export function SpecialRoomModal({
                       Tap an owned item to replace from 5 choices ({room.forgeCostStones}💎):
                     </p>
                     <div className="space-y-1.5">
-                      {ownedItems.map(({ ref, item }) => {
+                      {[...ownedItems]
+                        .sort((a, b) => {
+                          const defA = getItemDef(a.item.itemId);
+                          const defB = getItemDef(b.item.itemId);
+                          const diff = (defB?.tier ?? 0) - (defA?.tier ?? 0);
+                          if (diff !== 0) return diff;
+                          return (defA?.name ?? '').localeCompare(defB?.name ?? '');
+                        })
+                        .map(({ ref, item }) => {
                         const def = getItemDef(item.itemId);
                         if (!def) return null;
                         const cat = CATEGORY_LIGHT_META[def.category];

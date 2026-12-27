@@ -8,7 +8,6 @@
 import {
   INITIAL_UNLOCKED_TILES,
   MAX_WIZARD_LUCK,
-  OVERLOAD_MANA_LIMIT_GAIN,
   R_WIZARD_SCHEMA_VERSION,
   STAT_UPGRADE_SPECS,
   WIZARD_BASE_CRIT_CHANCE,
@@ -25,7 +24,9 @@ import {
 import type {
   ActiveRunSave,
   BattleAnimationEvent,
+  GridItemInstance,
   GridSlotRef,
+  OverloadChoiceOption,
   PostPrepTarget,
   RWizardCompendium,
   RWizardRecords,
@@ -78,7 +79,13 @@ export type RunAction =
   | { type: 'releaseSpecial'; targetUid?: string | null }
   | { type: 'pickSelectionItem'; optionUid: string }
   | { type: 'finishItemSelection' }
+  | { type: 'chooseOverloadReward'; choiceId: string }
   | { type: 'autoArrangeGrid' }
+  | {
+      type: 'restoreGrids';
+      activeGrid: (GridItemInstance | null)[][];
+      standbyGrid: (GridItemInstance | null)[];
+    }
   | { type: 'moveOrStackItem'; from: GridSlotRef; to: GridSlotRef }
   | { type: 'reforgeItem'; ref: GridSlotRef }
   | { type: 'salvageItem'; ref: GridSlotRef }
@@ -96,7 +103,7 @@ export type RunAction =
   | { type: 'startSpecialRoomForge'; slot: GridSlotRef }
   | { type: 'chooseForgeReplacement'; choiceUid: string }
   | { type: 'leaveSpecialRoom' }
-  | { type: 'enterEndless' }
+  | { type: 'enterEndless'; boostStat?: 'power' | 'maxHp' | 'defence' }
   | { type: 'abandonRun' };
 
 /** Creates a brand-new seeded v3.0 run in `draft` phase (S1·P1). */
@@ -263,7 +270,7 @@ function startNextWave(state: ActiveRunSave): ReducerResult {
       triggeredRelicIds: [],
       wizard: {
         ...state.wizard,
-        shield: 0,
+        shield: state.chaosOrb?.orbElement === 'earth' ? state.wizard.shield : 0,
         critChanceBonusTurn: 0,
         critDmgBonusTurn: 0,
         reflectPctTurn: 0,
@@ -331,26 +338,98 @@ function executeAndFinalizeCast(state: ActiveRunSave, targetUid?: string | null)
     };
   }
 
-  // 2. OVERLOAD BAR FULL -> Bonus Re-Spin + Item Selection (escalates threshold!)
+  // 2. OVERLOAD BAR FULL -> Pop out 1-of-3 scaled Overload Reward (or enter a specific Special Room)!
+  //    First 10 overloads are easier with gentler (~×1.2) scaling; Lv.11+ grant larger upgrades.
   if (curState.overloadCharge >= curState.overloadThreshold) {
     const remaining = Math.max(0, curState.overloadCharge - curState.overloadThreshold);
     const nextCount = curState.overloadCount + 1;
     const nextThreshold = getOverloadThreshold(nextCount);
-    const updated: ActiveRunSave = {
-      ...curState,
-      overloadCharge: remaining,
-      overloadCount: nextCount,
-      overloadThreshold: nextThreshold,
-      wizard: {
-        ...curState.wizard,
-        luck: Math.min(MAX_WIZARD_LUCK, curState.wizard.luck + 10),
-        manaLimit: curState.wizard.manaLimit + OVERLOAD_MANA_LIMIT_GAIN,
+    const tierScale = nextCount <= 10 ? 1 + nextCount * 0.04 : 1.4 + (nextCount - 10) * 0.25;
+
+    const roomPool: { id: SpecialRoomTypeId; name: string; icon: string }[] = [
+      { id: 'stat_shrine', name: 'Arcane Shrine', icon: '✨' },
+      { id: 'relic_forge', name: 'Relic Forge', icon: '🔨' },
+      { id: 'stat_trade', name: 'Balance Scales', icon: '⚖️' },
+      { id: 'debuff_altar', name: 'Blood Pact', icon: '🩸' },
+    ];
+    const roomPick = randomInt(curState.rngState, 0, roomPool.length - 1);
+    const pickedRoom = roomPool[roomPick.value] ?? roomPool[0]!;
+
+    const manaGain = nextCount <= 10 ? 2 : Math.round(2 + (nextCount - 9) * 1);
+    const maxHpPct = Math.round(12 * tierScale);
+    const powerPct = Math.round(10 * tierScale);
+    const defPct = Math.round(15 * tierScale);
+    const luckGain = Math.round(4 * tierScale);
+
+    const pool: OverloadChoiceOption[] = [
+      {
+        id: 'ovl_mana',
+        kind: 'mana',
+        title: `+${manaGain} Mana Limit`,
+        subtitle: 'Equip higher-tier items on your active grid.',
+        icon: '💧',
+        value: manaGain,
       },
-      bonusSpinPending: true,
-      slotState: null,
-    };
-    const selRes = rollItemSelection(updated, 'overload');
-    events.push(...selRes.events);
+      {
+        id: 'ovl_max_hp',
+        kind: 'max_hp',
+        title: `+${maxHpPct}% Max HP`,
+        subtitle: `Increase Max HP by ${maxHpPct}% & heal gained HP.`,
+        icon: '❤️',
+        value: maxHpPct,
+      },
+      {
+        id: 'ovl_power',
+        kind: 'power',
+        title: `+${powerPct}% Power`,
+        subtitle: `Boost base Power by ${powerPct}% (scales with level).`,
+        icon: '⚔️',
+        value: powerPct,
+      },
+      {
+        id: 'ovl_def_luck',
+        kind: 'defence_luck',
+        title: `+${defPct}% Def & +${luckGain} Luck`,
+        subtitle: 'Boost Defence % & improve item drop odds.',
+        icon: '🛡️',
+        value: defPct,
+        value2: luckGain,
+      },
+      {
+        id: 'ovl_full_heal',
+        kind: 'full_heal',
+        title: 'Full Health',
+        subtitle: 'Restore HP to 100% of Max HP.',
+        icon: '💖',
+      },
+      {
+        id: 'ovl_shield_50',
+        kind: 'shield_50',
+        title: '50% Shield',
+        subtitle: `Gain +${Math.round(curState.wizard.maxHp * 0.5)} Shield (50% Max HP).`,
+        icon: '🔰',
+      },
+      {
+        id: 'ovl_room',
+        kind: 'special_room',
+        title: `Enter ${pickedRoom.name}`,
+        subtitle: `Skip wheel and enter ${pickedRoom.name} directly!`,
+        icon: pickedRoom.icon,
+        specialRoomId: pickedRoom.id,
+      },
+    ];
+
+    let rState = roomPick.nextState;
+    const shuffled = [...pool];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const r = randomInt(rState, 0, i);
+      rState = r.nextState;
+      const tmp = shuffled[i]!;
+      shuffled[i] = shuffled[r.value]!;
+      shuffled[r.value] = tmp;
+    }
+    const choices = shuffled.slice(0, 3);
+
     events.push({
       type: 'banner',
       text: `OVERLOAD LV.${nextCount}!`,
@@ -360,11 +439,19 @@ function executeAndFinalizeCast(state: ActiveRunSave, targetUid?: string | null)
 
     return {
       state: {
-        ...selRes.state,
+        ...curState,
+        rngState: rState,
+        overloadCharge: remaining,
+        overloadCount: nextCount,
+        overloadThreshold: nextThreshold,
+        bonusSpinPending: true,
+        slotState: null,
+        pendingSelection: null,
+        pendingOverloadChoices: choices,
         phase: 'item_select',
         canArrangeGrid: true,
         pendingPostPrepTarget: 'battle',
-        lastTurnSummary: `Overload Lv.${nextCount} — Bonus Spin!`,
+        lastTurnSummary: `Overload Lv.${nextCount} — Choose 1 of 3!`,
         savedAt: new Date().toISOString(),
       },
       events,
@@ -598,7 +685,14 @@ export function reduceRunAction(state: ActiveRunSave, action: RunAction): Reduce
       if (state.phase !== 'item_select' || !state.pendingSelection) {
         return { state, events: [], ok: false, error: 'No active item selection' };
       }
-      if (state.pendingSelection.picksTaken < 1 && state.pendingSelection.freePicksRemaining > 0) {
+      const hasOpenSlot =
+        findOpenActiveSlot(state.activeGrid, state.unlockedTileCount) !== null ||
+        findOpenStandbySlot(state.standbyGrid) !== null;
+      if (
+        hasOpenSlot &&
+        state.pendingSelection.picksTaken < 1 &&
+        state.pendingSelection.freePicksRemaining > 0
+      ) {
         return { state, events: [], ok: false, error: 'Pick at least 1 free item first' };
       }
       return {
@@ -607,6 +701,74 @@ export function reduceRunAction(state: ActiveRunSave, action: RunAction): Reduce
           pendingSelection: null,
           phase: 'prep',
           canArrangeGrid: true,
+          savedAt: new Date().toISOString(),
+        },
+        events: [],
+        ok: true,
+      };
+    }
+
+    case 'chooseOverloadReward': {
+      const choices = state.pendingOverloadChoices;
+      if (!choices || choices.length === 0) {
+        return { state, events: [], ok: false, error: 'No overload choices pending' };
+      }
+      const picked = choices.find((c) => c.id === action.choiceId);
+      if (!picked) {
+        return { state, events: [], ok: false, error: 'Invalid overload choice' };
+      }
+
+      if (picked.kind === 'special_room' && picked.specialRoomId) {
+        const room = rollSpecialRoom(state);
+        return {
+          state: {
+            ...state,
+            pendingOverloadChoices: null,
+            phase: 'special_room',
+            canArrangeGrid: true,
+            pendingSpecialRoom: {
+              ...room,
+              wheelLandedRoomId: picked.specialRoomId,
+              activeRoom: picked.specialRoomId,
+            },
+            savedAt: new Date().toISOString(),
+          },
+          events: [],
+          ok: true,
+        };
+      }
+
+      const nextWizard = { ...state.wizard };
+      if (picked.kind === 'mana') {
+        nextWizard.manaLimit += picked.value ?? 2;
+      } else if (picked.kind === 'max_hp') {
+        const pct = picked.value ?? 12;
+        const gain = Math.max(10, Math.round(nextWizard.maxHp * (pct / 100)));
+        nextWizard.maxHp += gain;
+        nextWizard.hp = Math.min(nextWizard.maxHp, nextWizard.hp + gain);
+      } else if (picked.kind === 'power') {
+        const pct = picked.value ?? 10;
+        const gain = Math.max(2, Math.round(nextWizard.basePower * (pct / 100)));
+        nextWizard.basePower += gain;
+      } else if (picked.kind === 'defence_luck') {
+        const pct = picked.value ?? 15;
+        const defGain = Math.max(1, Math.round(Math.max(5, nextWizard.defence) * (pct / 100)));
+        nextWizard.defence += defGain;
+        nextWizard.luck = Math.min(MAX_WIZARD_LUCK, nextWizard.luck + (picked.value2 ?? 4));
+      } else if (picked.kind === 'full_heal') {
+        nextWizard.hp = nextWizard.maxHp;
+      } else if (picked.kind === 'shield_50') {
+        nextWizard.shield += Math.round(nextWizard.maxHp * 0.5);
+      }
+
+      return {
+        state: {
+          ...state,
+          wizard: nextWizard,
+          pendingOverloadChoices: null,
+          phase: 'battle',
+          canArrangeGrid: false,
+          lastTurnSummary: `Overload: ${picked.title}`,
           savedAt: new Date().toISOString(),
         },
         events: [],
@@ -628,6 +790,31 @@ export function reduceRunAction(state: ActiveRunSave, action: RunAction): Reduce
         state: { ...res.state, savedAt: new Date().toISOString() },
         events: res.events,
         ok: res.ok,
+      };
+    }
+
+    case 'restoreGrids': {
+      if (!state.canArrangeGrid) {
+        return {
+          state,
+          events: [],
+          ok: false,
+          error: 'Items can only be arranged when gaining new items',
+        };
+      }
+      const synced = syncWizardMaxHp(
+        {
+          ...state,
+          activeGrid: cloneActiveGrid(action.activeGrid),
+          standbyGrid: cloneStandbyGrid(action.standbyGrid),
+          savedAt: new Date().toISOString(),
+        },
+        false,
+      );
+      return {
+        state: synced,
+        events: [],
+        ok: true,
       };
     }
 
@@ -850,8 +1037,12 @@ export function reduceRunAction(state: ActiveRunSave, action: RunAction): Reduce
         [action.stat]: used + 1,
       };
       const nextWizard = { ...state.wizard, statRoomUpgrades: nextUpgrades };
-      if (action.stat === 'power') nextWizard.basePower += spec.amount;
-      if (action.stat === 'defence') nextWizard.defence += spec.amount;
+      if (action.stat === 'power') {
+        nextWizard.basePower += Math.max(2, Math.round(nextWizard.basePower * (spec.amount / 100)));
+      }
+      if (action.stat === 'defence') {
+        nextWizard.defence += Math.max(1, Math.round(Math.max(5, nextWizard.defence) * (spec.amount / 100)));
+      }
       if (action.stat === 'manaLimit') nextWizard.manaLimit += spec.amount;
       if (action.stat === 'luck') {
         nextWizard.luck = Math.min(MAX_WIZARD_LUCK, nextWizard.luck + spec.amount);
@@ -1083,8 +1274,12 @@ export function reduceRunAction(state: ActiveRunSave, action: RunAction): Reduce
         [action.stat]: used + 1,
       };
       const nextWizard = { ...state.wizard, statRoomUpgrades: nextUpgrades };
-      if (action.stat === 'power') nextWizard.basePower += spec.amount;
-      if (action.stat === 'defence') nextWizard.defence += spec.amount;
+      if (action.stat === 'power') {
+        nextWizard.basePower += Math.max(2, Math.round(nextWizard.basePower * (spec.amount / 100)));
+      }
+      if (action.stat === 'defence') {
+        nextWizard.defence += Math.max(1, Math.round(Math.max(5, nextWizard.defence) * (spec.amount / 100)));
+      }
       if (action.stat === 'manaLimit') nextWizard.manaLimit += spec.amount;
       if (action.stat === 'luck') {
         nextWizard.luck = Math.min(MAX_WIZARD_LUCK, nextWizard.luck + spec.amount);
@@ -1213,6 +1408,13 @@ export function reduceRunAction(state: ActiveRunSave, action: RunAction): Reduce
       if (state.phase !== 'victory_endless') {
         return { state, events: [], ok: false, error: 'Not in victory_endless phase' };
       }
+      const boostStat = action.boostStat ?? 'power';
+      const powerMult = boostStat === 'power' ? 1.5 : 1.2;
+      const hpMult = boostStat === 'maxHp' ? 1.5 : 1.2;
+      const defMult = boostStat === 'defence' ? 1.5 : 1.2;
+      const nextMaxHp = Math.max(1, Math.round(state.wizard.maxHp * hpMult));
+      const nextBasePower = Math.max(1, Math.round(state.wizard.basePower * powerMult));
+      const nextDefence = Math.max(0, Math.round(state.wizard.defence * defMult));
       const wave = spawnWaveForStagePush(state.rngState, 4, 1);
       return {
         state: {
@@ -1222,23 +1424,34 @@ export function reduceRunAction(state: ActiveRunSave, action: RunAction): Reduce
           push: 1,
           phase: 'battle',
           canArrangeGrid: false,
+          stones: state.stones + 300,
           pendingShop: null,
           pendingSpecialRoom: null,
           pendingSelection: null,
+          chaosOrb: null, // remove all charging before Endless
+          tempBuffs: null, // remove all temporary effects before Endless
           enemies: wave.enemies,
           selectedTargetUid: wave.enemies[0]?.uid ?? null,
           slotState: null,
           wizard: {
             ...state.wizard,
-            shield: 0,
+            maxHp: nextMaxHp,
+            hp: nextMaxHp, // 100% full heal
+            basePower: nextBasePower,
+            defence: nextDefence,
+            manaLimit: state.wizard.manaLimit + 8, // +8 mana
+            shield: 0, // clear all shield
             critChanceBonusTurn: 0,
             critDmgBonusTurn: 0,
             reflectPctTurn: 0,
           },
-          lastTurnSummary: 'Endless E1·P1',
+          lastTurnSummary: `Endless E1·P1 (+300💎, +8 Mana, +50% ${boostStat})`,
           savedAt: new Date().toISOString(),
         },
-        events: [],
+        events: [
+          { type: 'stone_gain', amount: 300, reason: 'endless_bonus' },
+          { type: 'banner', text: 'ENDLESS BOOST!', tone: 'victory' },
+        ],
         ok: true,
       };
     }

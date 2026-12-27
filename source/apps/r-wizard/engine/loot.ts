@@ -54,7 +54,9 @@ function rollDistinctItemsByOdds(
   count: number,
   odds: Record<ItemRarity, number>,
   excludeIds: ReadonlySet<string> = new Set(),
+  options?: { allowEternalPhoenix?: boolean },
 ): { itemIds: string[]; rngState: number } {
+  const allowT5Phoenix = options?.allowEternalPhoenix ?? false;
   let s = rngState;
   const chosen: string[] = [];
   const entries = (Object.entries(odds) as [string, number][])
@@ -67,12 +69,15 @@ function rollDistinctItemsByOdds(
     const tPick = pickWeighted<ItemRarity>(s, entries);
     s = tPick.nextState;
     const pool = getItemsByTier(tPick.value)
+      .filter((i) => !i.requiresUsedReviveT4 || allowT5Phoenix)
       .map((i) => i.id)
       .filter((id) => !chosen.includes(id) && !excludeIds.has(id));
     if (pool.length === 0) {
       // Fallback across any tier
       const anyPool = ([1, 2, 3, 4, 5] as ItemRarity[])
-        .flatMap((t) => getItemsByTier(t).map((i) => i.id))
+        .flatMap((t) => getItemsByTier(t))
+        .filter((i) => !i.requiresUsedReviveT4 || allowT5Phoenix)
+        .map((i) => i.id)
         .filter((id) => !chosen.includes(id) && !excludeIds.has(id));
       if (anyPool.length === 0) break;
       const pick = pickOne(s, anyPool);
@@ -122,7 +127,13 @@ export function rollItemSelection(
   const events: BattleAnimationEvent[] = [];
   const derived = computeWizardDerivedStats(state.activeGrid, state.wizard);
   const odds = getLuckTierOdds(state.wizard.luck);
-  const rolled = rollDistinctItemsByOdds(state.rngState, derived.draftChoiceCount, odds);
+  const rolled = rollDistinctItemsByOdds(
+    state.rngState,
+    derived.draftChoiceCount,
+    odds,
+    new Set(),
+    { allowEternalPhoenix: Boolean(state.usedReviveT4) },
+  );
   let s = rolled.rngState;
 
   const options: SelectionOption[] = rolled.itemIds.map((itemId, idx) => {
@@ -146,14 +157,16 @@ export function rollItemSelection(
     };
   });
 
-  // Unlock clockwise tiles if this wave clear grants grid expansion
+  // Unlock clockwise tiles if this wave clear grants grid expansion (+2 Mana Limit per extra slot!)
   let unlockedTileCount = state.unlockedTileCount;
   let unlockedCoords: import('../types').GridCoord1[] | undefined = undefined;
+  let manaLimitBonus = 0;
   if (extras?.gridReward && extras.gridReward > 0) {
     const unlock = unlockNextTiles(unlockedTileCount, extras.gridReward);
     unlockedTileCount = unlock.newCount;
     unlockedCoords = unlock.unlockedCoords;
     if (unlockedCoords.length > 0) {
+      manaLimitBonus = unlockedCoords.length * 2;
       events.push({
         type: 'grid_unlock',
         coords: unlockedCoords,
@@ -198,7 +211,7 @@ export function rollItemSelection(
       rngState: s,
       unlockedTileCount,
       stones: state.stones + stonesAwarded,
-      wizard: { ...state.wizard, hp },
+      wizard: { ...state.wizard, hp, manaLimit: state.wizard.manaLimit + manaLimitBonus },
       pendingSelection: selection,
     },
     selection,
@@ -213,9 +226,18 @@ export function rollStageShop(
 ): { shop: PendingShopState; rngState: number } {
   const derived = computeWizardDerivedStats(state.activeGrid, state.wizard);
   const odds = getLuckTierOdds(state.wizard.luck + 8);
-  const rolled = rollDistinctItemsByOdds(state.rngState, SHOP_ITEM_COUNT, odds);
+  const rolled = rollDistinctItemsByOdds(
+    state.rngState,
+    SHOP_ITEM_COUNT,
+    odds,
+    new Set(),
+    { allowEternalPhoenix: Boolean(state.usedReviveT4) },
+  );
   let s = rolled.rngState;
   const maxCap = getStageStatUpgradeCap(state.stage);
+
+  // Shop prices scale up with Overload bar level (Lv.0 = x1.0, Lv.5 = x1.6, Lv.10 = x2.2)
+  const overloadPriceMult = 1 + state.overloadCount * 0.12;
 
   const items: ShopItemOffer[] = rolled.itemIds.map((itemId, idx) => {
     const r = randomInt(s, 0, 0xffffff);
@@ -224,7 +246,7 @@ export function rollStageShop(
     return {
       uid: `shop_${state.stage}_${rerollCount}_${idx}_${r.value.toString(16)}`,
       itemId,
-      costStones: ITEM_BUY_COST_BY_TIER[tier],
+      costStones: Math.round(ITEM_BUY_COST_BY_TIER[tier] * overloadPriceMult),
       bought: false,
     };
   });
@@ -237,12 +259,12 @@ export function rollStageShop(
         stat: spec.stat,
         label: spec.label,
         amountLabel: spec.amountLabel,
-        costStones: getStatUpgradeCost(used),
+        costStones: Math.round(getStatUpgradeCost(used) * overloadPriceMult),
         used,
         max: maxCap,
       };
     }),
-    rerollCost: SHOP_REROLL_BASE_COST + rerollCount * 5,
+    rerollCost: Math.round((SHOP_REROLL_BASE_COST + rerollCount * 5) * overloadPriceMult),
     rerollCount,
     freeFirstItemAvailable: rerollCount === 0 ? derived.freeFirstShopItem : false,
   };
@@ -482,6 +504,9 @@ export function createActiveEnemy(
     quickChargeActive: false,
     turnCounter: 0,
     equippedItemIds,
+    boomCountdown: def.boomCountdown,
+    boomPhase2Started: false,
+    summonsCount: 0,
   };
 }
 

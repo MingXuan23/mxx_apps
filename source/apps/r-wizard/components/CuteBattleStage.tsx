@@ -8,6 +8,7 @@ import type {
   ActiveEnemyState,
   BattleAnimationEvent,
   BiomeId,
+  ChaosOrbState,
   DamageType,
   GridItemInstance,
   ItemCategory,
@@ -25,6 +26,8 @@ export interface CuteBattleStageProps {
   wizardMaxHp: number;
   /** Active grid items used to dynamically dress the Wizard! */
   wizardItems: GridItemInstance[];
+  /** Floating Chaos Magic Ball accumulated above the Wizard (persists across stages!). */
+  chaosOrb?: ChaosOrbState | null;
   enemies: ActiveEnemyState[];
   selectedTargetUid: string | null;
   onSelectTarget: (uid: string) => void;
@@ -239,6 +242,21 @@ function CuteEnemySprite({ enemy, size }: { enemy: ActiveEnemyState; size: numbe
           stroke="#9a3412"
           strokeWidth="2.5"
         />
+      )}
+      {/* Boomer trait: lit burning fuse on top */}
+      {traits.has('boomer') && (
+        <g>
+          <path d="M46 26 Q54 14 62 12" fill="none" stroke="#78350f" strokeWidth="4" strokeLinecap="round" />
+          <circle cx="62" cy="12" r="6" fill="#f97316" />
+          <circle cx="62" cy="12" r="3" fill="#fef08a" />
+        </g>
+      )}
+      {/* Assassin trait: sleek twin daggers */}
+      {traits.has('assassin') && (
+        <g fill="#e2e8f0" stroke="#1e1b4b" strokeWidth="2">
+          <polygon points="10,48 22,44 18,62" />
+          <polygon points="82,48 70,44 74,62" />
+        </g>
       )}
       {rank === 'boss' ? (
         <rect x="14" y="26" width="64" height="48" rx="18" fill={bodyColor} stroke="#3b2f2f" strokeWidth="3.5" />
@@ -465,6 +483,7 @@ export function CuteBattleStage({
   wizardShield,
   wizardHp,
   wizardItems,
+  chaosOrb,
   enemies,
   selectedTargetUid,
   onSelectTarget,
@@ -1003,6 +1022,45 @@ export function CuteBattleStage({
       {/* Summoned elemental aura & side rune beside the Wizard */}
       {summonAura && <WizardSummonAura aura={summonAura} />}
 
+      {/* Floating Elemental / Chaos Charging Orb above Wizard (persists across stages!) */}
+      {chaosOrb && (() => {
+        const orbColor = ELEMENT_HEX[chaosOrb.orbElement ?? 'chaos'];
+        const orbLabel =
+          (chaosOrb.orbElement ?? 'chaos') === 'chaos'
+            ? formatCompactNumber(chaosOrb.accumulatedDmg)
+            : `×${chaosOrb.charges ?? 1}`;
+        return (
+          <div
+            aria-label="Charging Magic Ball"
+            className="pointer-events-none absolute z-20 -translate-x-1/2 -translate-y-1/2"
+            style={{ left: '22%', top: '34%' }}
+          >
+            <div className="relative flex h-14 w-14 items-center justify-center">
+              <svg viewBox="0 0 80 80" className="absolute inset-0 h-full w-full animate-[spin_2.2s_linear_infinite]">
+                <circle cx="40" cy="40" r="34" fill="none" stroke="#1e1b4b" strokeWidth="6" strokeDasharray="16 10" />
+                <circle cx="40" cy="40" r="28" fill="none" stroke={orbColor} strokeWidth="4" strokeDasharray="12 12" />
+              </svg>
+              <div
+                className={`flex h-10 w-10 items-center justify-center rounded-full border-2 border-white ${
+                  chaosOrb.phase === 'releasing' ? 'animate-ping' : 'animate-pulse'
+                }`}
+                style={{ backgroundColor: orbColor, boxShadow: `0 0 22px ${orbColor}` }}
+              />
+              <span className="absolute font-mono text-[10px] font-black text-white drop-shadow-[0_1px_2px_rgba(0,0,0,0.95)]">
+                {orbLabel}
+              </span>
+            </div>
+            <div className="mt-0.5 text-center">
+              <span className="rounded-full border border-[#3b2f2f] bg-[#1e1b4b] px-1.5 py-px text-[8px] font-black tracking-wide text-[#fde047] uppercase">
+                {chaosOrb.phase === 'releasing'
+                  ? `FIRE ${chaosOrb.roundsLeft}r`
+                  : `${(chaosOrb.orbElement ?? 'chaos').toUpperCase()} ${chaosOrb.roundsLeft}r`}
+              </span>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* CUTE WIZARD (LEFT) — Outer div ONLY positions; inner div ONLY animates! */}
       <div
         aria-label="Cute Wizard"
@@ -1132,6 +1190,41 @@ export function CuteBattleStage({
                 <div className="absolute right-2 bottom-1 left-2 h-4 rounded-full border-4 border-amber-300 bg-amber-300/20 shadow-[0_0_12px_rgba(251,191,36,0.75)]" />
               )}
               <CuteEnemySprite enemy={enemy} size={size} />
+
+              {/* Status VFX: Fire burning under feet */}
+              {!isDying && (enemy.burnTurns > 0 || (enemy.superBurnTurns ?? 0) > 0) && (
+                <div className="pointer-events-none absolute -bottom-1 left-1/2 -translate-x-1/2 flex items-end gap-0.5 animate-pulse">
+                  <span className="text-sm leading-none drop-shadow">🔥</span>
+                  {(enemy.superBurnTurns ?? 0) > 0 && (
+                    <span className="text-lg leading-none drop-shadow">🔥</span>
+                  )}
+                  <span className="text-sm leading-none drop-shadow">🔥</span>
+                </div>
+              )}
+
+              {/* Status VFX: Electric shock arcs around enemy */}
+              {!isDying && (enemy.markedTurns > 0 || (enemy.conductanceTurns ?? 0) > 0) && (
+                <svg
+                  viewBox="0 0 80 80"
+                  className="pointer-events-none absolute -inset-1 h-[calc(100%+8px)] w-[calc(100%+8px)] animate-pulse"
+                  aria-hidden="true"
+                >
+                  <polyline points="8,24 18,32 10,42 20,50" fill="none" stroke="#fde047" strokeWidth="3" strokeLinecap="round" />
+                  <polyline points="72,22 62,32 70,40 60,52" fill="none" stroke="#facc15" strokeWidth="3" strokeLinecap="round" />
+                  <polyline points="34,6 40,14 48,6" fill="none" stroke="#ffffff" strokeWidth="2.5" strokeLinecap="round" />
+                </svg>
+              )}
+
+              {/* Status VFX: Frozen in a translucent Ice Cube! */}
+              {!isDying && enemy.frozenTurns > 0 && (
+                <div
+                  aria-label="Frozen in ice cube"
+                  className="pointer-events-none absolute -inset-1 rounded-xl border-[3px] border-white/90 bg-cyan-300/45 shadow-[0_0_16px_rgba(34,211,238,0.85),inset_0_0_12px_rgba(255,255,255,0.75)]"
+                >
+                  <div className="absolute top-1.5 left-1.5 h-3 w-8 -rotate-12 rounded-full bg-white/65" />
+                  <div className="absolute right-2 bottom-2 h-2 w-5 -rotate-12 rounded-full bg-white/45" />
+                </div>
+              )}
             </div>
           </button>
         );

@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import {
   ITEM_MANA_COST_BY_TIER,
+  OVERLOAD_MANA_LIMIT_GAIN,
   RARITY_LABELS,
   getItemDef,
   getLuckTierOdds,
@@ -80,7 +81,7 @@ export function ItemSelectionModal({
             {isStarter
               ? 'Starter Relic'
               : selection.source === 'overload'
-                ? `Overload Lv.${overloadCount} · +2 Mana!`
+                ? `Overload Lv.${overloadCount} · +${OVERLOAD_MANA_LIMIT_GAIN} Mana · +20% HP!`
                 : 'Wave Cleared!'}
           </div>
           <h2 className="mt-1 text-base font-black text-[#3b2f2f]">
@@ -119,7 +120,15 @@ export function ItemSelectionModal({
 
         {/* Entire Card Is Clickable */}
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2.5">
-          {selection.options.map((opt, idx) => {
+          {[...selection.options]
+            .sort((a, b) => {
+              const defA = getItemDef(a.itemId);
+              const defB = getItemDef(b.itemId);
+              const diff = (defB?.tier ?? 0) - (defA?.tier ?? 0);
+              if (diff !== 0) return diff;
+              return (defA?.name ?? '').localeCompare(defB?.name ?? '');
+            })
+            .map((opt, idx) => {
             const def = getItemDef(opt.itemId);
             if (!def) return null;
             const cat = CATEGORY_LIGHT_META[def.category];
@@ -257,19 +266,25 @@ export function ItemSelectionModal({
         </div>
 
         {/* Footer — solid beveled cartoon button */}
-        {!isStarter && (
-          <div className="shrink-0 border-t-[3px] border-[#3b2f2f] bg-[#fdf6e3] p-2.5">
-            <button
-              type="button"
-              disabled={selection.picksTaken < 1 && selection.freePicksRemaining > 0}
-              onClick={onFinish}
-              className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border-2 border-[#3b2f2f] border-b-4 bg-[#facc15] text-xs font-black tracking-wider text-[#3b2f2f] uppercase transition active:translate-y-0.5 disabled:opacity-45"
-            >
-              Arrange Items (Prep)
-              <ArrowRight className="h-4 w-4" />
-            </button>
-          </div>
-        )}
+        {!isStarter && (() => {
+          const isBagFull = totalOwnedItems >= maxTotalSlots;
+          const mustPick = selection.picksTaken < 1 && selection.freePicksRemaining > 0 && !isBagFull;
+          return (
+            <div className="shrink-0 border-t-[3px] border-[#3b2f2f] bg-[#fdf6e3] p-2.5">
+              <button
+                type="button"
+                disabled={mustPick}
+                onClick={onFinish}
+                className="flex h-11 w-full items-center justify-center gap-1.5 rounded-xl border-2 border-[#3b2f2f] border-b-4 bg-[#facc15] text-xs font-black tracking-wider text-[#3b2f2f] uppercase transition active:translate-y-0.5 disabled:opacity-45"
+              >
+                {isBagFull && selection.picksTaken < 1
+                  ? 'Bag Full — Skip to Prep'
+                  : 'Arrange Items (Prep)'}
+                <ArrowRight className="h-4 w-4" />
+              </button>
+            </div>
+          );
+        })()}
       </div>
     </div>
   );
