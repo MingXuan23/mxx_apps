@@ -1,6 +1,7 @@
 # Project Knowledgebase & Visual Verification Results (kept local, ignored by Git)
 knowledgebase/
 result/
+agent.md
 
 # Dependencies & Build Outputs
 node_modules/

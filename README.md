@@ -1,36 +1,21 @@
 # Mxx Apps
 
-**Mxx Apps** is a mobile-first, installable **Progressive Web App (PWA)** platform that hosts multiple lightweight **games, services, and utility mini-apps** — running 100% client-side with local device storage and offline support.
+Mobile-first, offline-first **PWA** hub hosting self-contained, lazy-loaded mini-apps with local device storage and optional serverless WebRTC P2P support.
 
-## Key Features
-- **Modular Mini-App Hub:** Each mini-app is self-contained and lazy-loaded on demand.
-- **Installable PWA:** Works offline via Service Worker caching and installs to mobile home screens.
-- **Local Device Storage:** Saves preferences and app data locally on the user's device with portable JSON export/import backup.
-- **Serverless Multiplayer Ready:** Designed around an opt-in WebRTC peer-to-peer architecture without a backend server.
-
-## Project Structure
-
+## Structure
 ```text
-.
-├── LICENSE
 ├── README.md
+├── knowledgebase/   # Concise platform & mini-app specs (git-ignored)
 └── source/
-    ├── main/       # Platform shell, routing, PWA lifecycle & shared core SDK
-    └── apps/       # Plug-in mini-apps (starting with Tic-Tac-Toe)
+    ├── main/        # Shell, routing, PWA lifecycle, core SDKs
+    └── apps/        # Mini-apps (tic-tac-toe, velocity-slingshot)
 ```
 
-## Quick Start
-
-```bash
-cd source
-npm install
-npm run dev
-```
-
-### Scripts (`source/`)
-- `npm run dev` — Start development server
-- `npm test` — Run unit and integration tests
-- `npm run build` — Build production bundle and PWA assets
+## Scripts (`source/`)
+- `npm run dev` — Start Vite dev server
+- `npm test` — Run Vitest unit/integration tests
+- `npm run build` — Type-check (`tsc -b`) + production PWA build (`dist/`)
+- `npm run verify:visual` — Playwright capture against `vite preview` → `result/{date-iso}/`
 
 ## License
-Licensed under the [Apache License, Version 2.0](LICENSE).
+[Apache-2.0](LICENSE)
