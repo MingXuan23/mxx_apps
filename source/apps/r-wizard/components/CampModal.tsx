@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { ArrowRight, Droplets, Sparkles, Trash2, Wand2, X } from 'lucide-react';
+import { ArrowRight, Droplets, Sparkles, Trash2, Undo2, Wand2, X } from 'lucide-react';
 import { GRID_SIZE, STANDBY_SIZE, getItemDef } from '../registries';
 import { cloneActiveGrid, evaluateItemEdges, listActiveEdgeConnections } from '../engine/grid';
 import type {
@@ -34,6 +34,8 @@ export interface CampModalProps {
   onBatchSellOverflow?: (uids: string[]) => void;
   onInspectSlot: (slot: GridSlotRef) => void;
   onAutoArrange: () => GridItemInstance[] | void;
+  canUndoAuto?: boolean;
+  onUndoAuto?: () => void;
   onInspectSelected?: () => void;
   onFinishPrep: () => void;
   onClosePeek: () => void;
@@ -84,6 +86,8 @@ export function CampModal({
   onSellSlot,
   onInspectSlot,
   onAutoArrange,
+  canUndoAuto = false,
+  onUndoAuto,
   onFinishPrep,
   onClosePeek,
 }: CampModalProps) {
@@ -384,12 +388,24 @@ export function CampModal({
               {canArrange && (
                 <button
                   type="button"
+                  disabled={!canUndoAuto}
+                  onClick={onUndoAuto}
+                  aria-label="Undo auto-arrange"
+                  className="flex h-11 shrink-0 items-center justify-center gap-1 rounded-xl border-2 border-[#3b2f2f] border-b-4 bg-[#f5e6c8] px-3 text-xs font-black text-[#3b2f2f] transition active:translate-y-0.5 disabled:cursor-not-allowed disabled:opacity-40"
+                >
+                  <Undo2 className="h-4 w-4" />
+                  Undo
+                </button>
+              )}
+              {canArrange && (
+                <button
+                  type="button"
                   onClick={onAutoArrange}
                   aria-label="Auto-arrange best grid"
                   className="flex h-11 shrink-0 items-center justify-center gap-1.5 rounded-xl border-2 border-[#3b2f2f] border-b-4 bg-[#a78bfa] px-3.5 text-xs font-black text-[#1e1b4b] transition active:translate-y-0.5"
                 >
                   <Wand2 className="h-4 w-4" />
-                  AUTO
+                  Auto
                 </button>
               )}
               <button

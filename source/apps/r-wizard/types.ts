@@ -49,8 +49,14 @@ export interface ItemEdgeSlot {
 
 export interface ItemPassive {
   power?: number;
+  /** T3–T5 percentage power bonus (applied on top of flat power). */
+  powerPct?: number;
   defence?: number;
+  /** T3–T5 percentage defence bonus (applied on top of flat defence). */
+  defencePct?: number;
   maxHp?: number;
+  /** T3–T5 percentage Max HP bonus (applied on top of flat Max HP). */
+  maxHpPct?: number;
   critChance?: number;
   /** ONLY General items unlock extra slot reels (max 5). */
   extraReels?: number;
@@ -64,6 +70,18 @@ export interface ItemPassive {
   freeFirstShopItem?: boolean;
   /** Min–max roll bounds for a specific element (highest min & highest max win). */
   rollRange?: { element: SpellElement; min: number; max: number };
+  /** T3+ Fire: bonus % of enemy Max HP dealt on Fire spell. */
+  bonusEnemyMaxHpDmgPct?: number;
+  /** T3+ Electric: bonus % of enemy Remaining HP dealt on Electric spell. */
+  bonusEnemyCurrentHpDmgPct?: number;
+  /** T3+ Earth: bonus % of Wizard's current Shield dealt as Earth DMG. */
+  shieldDmgPct?: number;
+  /** T3+ Ice: % chance to dodge incoming enemy damage (capped 55%). */
+  dodgeChancePct?: number;
+  /** General T4/T5 Phoenix: flat additive mana limit bonus. */
+  manaLimitBonus?: number;
+  /** General T4/T5 Phoenix: once per run, destroy this item & revive with this % Max HP. */
+  reviveOnDeathPct?: number;
 }
 
 export type SameElementOverrideKey =
@@ -131,6 +149,42 @@ export type ItemSpecial =
       maxSacrificeTier: 3;
       ultraKey: SacrificeUltraKey;
       summary: string;
+    }
+  | {
+      kind: 'on_hp_below';
+      thresholdPct: 10 | 20 | 30;
+      permPower?: number;
+      permMaxHp?: number;
+      permDefence?: number;
+      shieldMaxHpPct?: number;
+      enemyMaxHpDmgPct?: number;
+      summary: string;
+    }
+  | {
+      kind: 'on_spell_destroy';
+      element: SpellElement | 'any';
+      requireRareOrUltra?: boolean;
+      requireUltra?: boolean;
+      permPower?: number;
+      permDefence?: number;
+      permManaLimit?: number;
+      healMaxHpPct?: number;
+      summary: string;
+    }
+  | {
+      kind: 'on_element_buff_3r';
+      element: SpellElement;
+      dodge100Next?: boolean;
+      damageReducePct?: number;
+      elementDmgBoostPct?: number;
+      reflectPct?: number;
+      summary: string;
+    }
+  | {
+      kind: 'chaos_orb';
+      chargeRounds: 2 | 3 | 4;
+      orbElement?: DamageType;
+      summary: string;
     };
 
 export interface ItemSideEffect {
@@ -149,6 +203,8 @@ export interface ItemDefinition {
   category: ItemCategory;
   tier: ItemRarity;
   salvageValue: number;
+  /** If true, item only appears in loot/shop/forge after Phoenix Aegis (T4) was used. */
+  requiresUsedReviveT4?: boolean;
   reforgeCost: number;
   shopCost: number;
   maxStacks?: number;
@@ -245,7 +301,10 @@ export type EnemyTraitId =
   | 'quick_charge'
   | 'cleanse_pulse'
   | 'siphon'
-  | 'boss_unstoppable';
+  | 'boss_unstoppable'
+  | 'boomer'
+  | 'assassin'
+  | 'attack_charge';
 
 export interface EnemyDefinition {
   id: string;
@@ -256,7 +315,11 @@ export interface EnemyDefinition {
   hpMod: number;
   dmgMod: number;
   ultraDmgMod?: number;
-  chargeTurns?: 1 | 2;
+  chargeTurns?: 1 | 2 | 3 | 4;
+  /** Boomer family starting countdown turns (explode at 0; freeze delays!). */
+  boomCountdown?: number;
+  /** Assassin family dodge % (shows smoke puff animation!). */
+  dodgePct?: number;
   traits: EnemyTraitId[];
   intentPattern: string;
   visualCue: string;
@@ -281,6 +344,8 @@ export interface ActiveEnemyState {
   superBurnDamage?: number;
   chillDelayApplied: number;
   frozenTurns: number;
+  /** Grants 2 rounds of freeze immunity after exiting freeze. */
+  freezeImmuneTurns?: number;
   markedTurns: number;
   enraged: boolean;
   isSummon?: boolean;
@@ -292,6 +357,38 @@ export interface ActiveEnemyState {
   turnCounter?: number;
   /** Balanced magic items equipped by Elites & Bosses. */
   equippedItemIds?: string[];
+  /** Boomer family countdown (0 -> BOOM!). */
+  boomCountdown?: number;
+  /** Boomer boss 50% HP triggered enraged countdown. */
+  boomPhase2Started?: boolean;
+  /** Remaining summons count for bosses that can summon repeatedly. */
+  summonsCount?: number;
+}
+
+export interface ChaosOrbState {
+  phase: 'charging' | 'releasing';
+  /** Defaults to 'chaos' for backwards compatibility. */
+  orbElement?: DamageType;
+  tier?: ItemRarity;
+  chargeRoundsTotal: 2 | 3 | 4;
+  roundsLeft: number;
+  accumulatedDmg: number;
+  /** Number of elemental charges / stacks collected (Fire/Ice/Electric/Earth). */
+  charges?: number;
+  /** Earth Wall shield snapshot locked in on release or shield break. */
+  wallShieldSnapshot?: number;
+  sourceItemId: string;
+}
+
+export interface WizardTempBuffs {
+  dodge100Turns?: number;
+  dmgReducePct?: number;
+  dmgReduceTurns?: number;
+  elementDmgBoostElement?: SpellElement;
+  elementDmgBoostPct?: number;
+  elementDmgBoostTurns?: number;
+  reflectPct?: number;
+  reflectTurns?: number;
 }
 
 export type PushEncounterType = 'normal' | 'elite' | 'boss';
@@ -479,6 +576,17 @@ export interface PendingSpecialRoomState {
   tradeOffers: TradeOffer[];
 }
 
+export interface OverloadChoiceOption {
+  id: string;
+  kind: 'mana' | 'max_hp' | 'power' | 'defence_luck' | 'full_heal' | 'shield_50' | 'special_room';
+  title: string;
+  subtitle: string;
+  icon: string;
+  value?: number;
+  value2?: number;
+  specialRoomId?: SpecialRoomTypeId;
+}
+
 export interface ActiveRunSave {
   schemaVersion: 2;
   runId: string;
@@ -504,7 +612,15 @@ export interface ActiveRunSave {
   pendingSelection: PendingItemSelectionState | null;
   pendingShop: PendingShopState | null;
   pendingSpecialRoom: PendingSpecialRoomState | null;
+  pendingOverloadChoices?: OverloadChoiceOption[] | null;
   pendingPostPrepTarget: PostPrepTarget;
+  /** Tracks once-per-run Phoenix Aegis (T4) and Eternal Phoenix (T5) usage. */
+  usedReviveT4?: boolean;
+  usedReviveT5?: boolean;
+  /** Floating Chaos Magic Ball accumulated above the Wizard (persists across enemies/stages!). */
+  chaosOrb?: ChaosOrbState | null;
+  /** Temporary 3-round tactical buffs from T3 elemental items. */
+  tempBuffs?: WizardTempBuffs | null;
   selectedTargetUid?: string | null;
   highestSingleHitRun?: number;
   totalTurnsRun?: number;
@@ -533,6 +649,8 @@ export interface RWizardPreferences {
   muted: boolean;
   showProbabilities: boolean;
   autoSpin: boolean;
+  /** 0 = OFF, 1 = AUTO (pause on special tap), 2 = AUTO 2 (auto-release specials too!). */
+  autoMode?: 0 | 1 | 2;
 }
 
 export type BattleAnimationBeat = 'slot_slam' | 'wizard_cast' | 'enemy_counter';

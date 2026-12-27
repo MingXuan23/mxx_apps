@@ -367,6 +367,17 @@ function dealDamageToEnemy(
 ): { finalDmg: number; hpLost: number; defeated: boolean } {
   const enemy = ctx.state.enemies.find((e) => e.uid === enemyUid && e.hp > 0);
   if (!enemy) return { finalDmg: 0, hpLost: 0, defeated: false };
+  const defCheck = getEnemyDef(enemy.enemyId);
+
+  // Assassin family dodge with smoke puff!
+  if (defCheck?.traits.includes('assassin') && defCheck.dodgePct && damageType !== 'chaos') {
+    const r = randomInt(ctx.state.rngState, 1, 100);
+    ctx.state = { ...ctx.state, rngState: r.nextState };
+    if (r.value <= defCheck.dodgePct) {
+      ctx.events.push({ type: 'banner', text: 'SMOKE DODGE!', tone: 'info' });
+      return { finalDmg: 0, hpLost: 0, defeated: false };
+    }
+  }
 
   const elemBonus =
     damageType === 'chaos'
@@ -496,7 +507,46 @@ function dealDamageToEnemy(
   return { finalDmg, hpLost, defeated };
 }
 
+/** Destroys the first matching item on the active grid (for Phoenix revive & T1-T2 consumables). */
+function destroyFirstActiveItem(
+  state: ActiveRunSave,
+  itemId: string,
+  events: BattleAnimationEvent[],
+): { state: ActiveRunSave; destroyed: boolean } {
+  const nextGrid = state.activeGrid.map((row) => [...row]);
+  for (let r = 0; r < nextGrid.length; r++) {
+    for (let c = 0; c < nextGrid[r]!.length; c++) {
+      const it = nextGrid[r]![c];
+      if (it && it.itemId === itemId) {
+        const def = getItemDef(itemId);
+        nextGrid[r]![c] = null;
+        events.push({
+          type: 'item_event',
+          action: 'destroy',
+          itemId,
+          uid: it.uid,
+          dustElement: def?.category ?? 'general',
+        });
+        return { state: { ...state, activeGrid: nextGrid }, destroyed: true };
+      }
+    }
+  }
+  return { state, destroyed: false };
+}
+
 /** Applies flat Defence reduction per enemy hit BEFORE Wizard Shield (clamped min 1). */
+function rollWizardDodge(
+  state: ActiveRunSave,
+  dodgeChancePct: number,
+): { state: ActiveRunSave; evaded: boolean } {
+  if (dodgeChancePct <= 0) return { state, evaded: false };
+  const r = randomInt(state.rngState, 1, 100);
+  return {
+    state: { ...state, rngState: r.nextState },
+    evaded: r.value <= Math.min(55, dodgeChancePct),
+  };
+}
+
 export function applyDamageToWizard(
   state: ActiveRunSave,
   rawDamage: number,
@@ -504,19 +554,43 @@ export function applyDamageToWizard(
   events: BattleAnimationEvent[],
   isReflectOrThorns = false,
 ): { state: ActiveRunSave; blockedByDefence: number; shieldAbsorbed: number; hpLost: number } {
+  let cur = state;
+
+  // T3 Mirage Cloak: 100% dodge next attack within 3 rounds!
+  if (!isReflectOrThorns && (cur.tempBuffs?.dodge100Turns ?? 0) > 0) {
+    events.push({ type: 'banner', text: 'MIRAGE DODGE!', tone: 'info' });
+    return {
+      state: {
+        ...cur,
+        tempBuffs: { ...cur.tempBuffs, dodge100Turns: 0 },
+      },
+      blockedByDefence: Math.round(rawDamage),
+      shieldAbsorbed: 0,
+      hpLost: 0,
+    };
+  }
+
+  let effectiveRaw = rawDamage;
+  if (!isReflectOrThorns) {
+    if (cur.chaosOrb?.phase === 'charging') effectiveRaw *= 0.6;
+    if ((cur.tempBuffs?.dmgReduceTurns ?? 0) > 0 && (cur.tempBuffs?.dmgReducePct ?? 0) > 0) {
+      effectiveRaw *= 1 - (cur.tempBuffs!.dmgReducePct! / 100);
+    }
+  }
+
   const mitigated = isReflectOrThorns
-    ? Math.max(1, Math.round(rawDamage))
-    : Math.max(1, Math.round(rawDamage - Math.max(0, defence)));
+    ? Math.max(1, Math.round(effectiveRaw))
+    : Math.max(1, Math.round(effectiveRaw - Math.max(0, defence)));
   const blockedByDefence = isReflectOrThorns ? 0 : Math.max(0, Math.round(rawDamage) - mitigated);
 
   let remaining = mitigated;
-  let shield = state.wizard.shield;
+  let shield = cur.wizard.shield;
   const shieldAbsorbed = Math.min(shield, remaining);
   shield -= shieldAbsorbed;
   remaining -= shieldAbsorbed;
 
-  const newHp = Math.max(0, state.wizard.hp - remaining);
-  const hpLost = state.wizard.hp - newHp;
+  const newHp = Math.max(0, cur.wizard.hp - remaining);
+  const hpLost = cur.wizard.hp - newHp;
 
   events.push({
     type: 'damage',
@@ -527,8 +601,121 @@ export function applyDamageToWizard(
     isReflect: isReflectOrThorns,
   });
 
+  cur = { ...cur, wizard: { ...cur.wizard, shield, hp: newHp } };
+
+  // Earth Wall broken -> immediately switch to releasing (500% shield snapshot)!
+  if (cur.chaosOrb?.phase === 'charging' && cur.chaosOrb.orbElement === 'earth' && shield <= 0 && shieldAbsorbed > 0) {
+    cur = {
+      ...cur,
+      chaosOrb: {
+        ...cur.chaosOrb,
+        phase: 'releasing',
+        roundsLeft: cur.chaosOrb.chargeRoundsTotal,
+      },
+    };
+    events.push({ type: 'banner', text: 'EARTH WALL SHATTERED!', tone: 'combo' });
+  }
+
+  // Ice Storm charging + Wizard HP dropped (NOT shield) -> immediately release & freeze!
+  if (cur.chaosOrb?.phase === 'charging' && cur.chaosOrb.orbElement === 'ice' && hpLost > 0) {
+    const freezeTurns = cur.chaosOrb.chargeRoundsTotal;
+    cur = {
+      ...cur,
+      chaosOrb: {
+        ...cur.chaosOrb,
+        phase: 'releasing',
+        roundsLeft: freezeTurns,
+      },
+      enemies: cur.enemies.map((e) =>
+        e.hp > 0 && (e.freezeImmuneTurns ?? 0) <= 0
+          ? { ...e, frozenTurns: Math.max(e.frozenTurns, freezeTurns) }
+          : e,
+      ),
+    };
+    events.push({ type: 'banner', text: `ICE STORM! FREEZE ${freezeTurns}r`, tone: 'ultra' });
+  }
+
+  // Phoenix Aegis (T4 -> 50% HP) & Eternal Phoenix (T5 -> 80% HP, only after T4 used) once-per-run revive!
+  if (cur.wizard.hp <= 0) {
+    if (!cur.usedReviveT4) {
+      const rev = destroyFirstActiveItem(cur, 'item_phoenix_aegis_t4', events);
+      if (rev.destroyed) {
+        const revHp = Math.max(1, Math.round(cur.wizard.maxHp * 0.5));
+        cur = {
+          ...rev.state,
+          usedReviveT4: true,
+          wizard: { ...rev.state.wizard, hp: revHp },
+        };
+        events.push({ type: 'heal', target: 'wizard', amount: revHp });
+        events.push({ type: 'banner', text: 'PHOENIX REVIVE 50%!', tone: 'ultra', isUltraShowstopper: true });
+      }
+    }
+    if (cur.wizard.hp <= 0 && cur.usedReviveT4 && !cur.usedReviveT5) {
+      const rev = destroyFirstActiveItem(cur, 'item_eternal_phoenix_t5', events);
+      if (rev.destroyed) {
+        const revHp = Math.max(1, Math.round(cur.wizard.maxHp * 0.8));
+        cur = {
+          ...rev.state,
+          usedReviveT5: true,
+          wizard: { ...rev.state.wizard, hp: revHp },
+        };
+        events.push({ type: 'heal', target: 'wizard', amount: revHp });
+        events.push({ type: 'banner', text: 'ETERNAL REVIVE 80%!', tone: 'ultra', isUltraShowstopper: true });
+      }
+    }
+  }
+
+  // T1-T2 Crisis HP-below consumables (destroy on trigger!)
+  if (cur.wizard.hp > 0) {
+    const hpPct = (cur.wizard.hp / Math.max(1, cur.wizard.maxHp)) * 100;
+    const flatItems = cur.activeGrid.flat().filter((x): x is NonNullable<typeof x> => x !== null);
+    for (const inst of flatItems) {
+      const def = getItemDef(inst.itemId);
+      if (def?.special?.kind !== 'on_hp_below') continue;
+      if (hpPct < def.special.thresholdPct) {
+        const des = destroyFirstActiveItem(cur, def.id, events);
+        if (!des.destroyed) continue;
+        cur = des.state;
+        const w = { ...cur.wizard };
+        if (def.special.permPower) w.basePower += def.special.permPower;
+        if (def.special.permDefence) w.defence += def.special.permDefence;
+        if (def.special.permMaxHp) {
+          w.maxHp += def.special.permMaxHp;
+          w.hp = Math.min(w.maxHp, w.hp + def.special.permMaxHp);
+        }
+        if (def.special.shieldMaxHpPct) {
+          const shd = Math.round(w.maxHp * (def.special.shieldMaxHpPct / 100));
+          w.shield += shd;
+          events.push({ type: 'shield', target: 'wizard', amount: shd });
+        }
+        cur = { ...cur, wizard: w };
+        if (def.special.enemyMaxHpDmgPct) {
+          const pct = def.special.enemyMaxHpDmgPct / 100;
+          cur = {
+            ...cur,
+            enemies: cur.enemies.map((e) => {
+              if (e.hp <= 0) return e;
+              const dmg = Math.max(1, Math.round(e.maxHp * pct));
+              events.push({
+                type: 'damage',
+                target: e.uid,
+                amount: dmg,
+                shieldAbsorbed: 0,
+                hpLost: Math.min(e.hp, dmg),
+                element: 'electric',
+                damageType: 'electric',
+              });
+              return { ...e, hp: Math.max(0, e.hp - dmg) };
+            }),
+          };
+        }
+        events.push({ type: 'banner', text: `${def.name.toUpperCase()}!`, tone: 'combo' });
+      }
+    }
+  }
+
   return {
-    state: { ...state, wizard: { ...state.wizard, shield, hp: newHp } },
+    state: cur,
     blockedByDefence,
     shieldAbsorbed,
     hpLost,
@@ -598,6 +785,8 @@ function applyChill(ctx: CombatContext, enemyUid: string): void {
 }
 
 function applyFreeze(ctx: CombatContext, enemyUid: string, allowBoss = true): void {
+  const target = ctx.state.enemies.find((e) => e.uid === enemyUid);
+  if (!target || (target.freezeImmuneTurns ?? 0) > 0) return;
   ctx.state = {
     ...ctx.state,
     enemies: ctx.state.enemies.map((e) => {
@@ -715,7 +904,17 @@ function executeReel(
       computeSpellBaseDamage(ctx.derived.effectivePower, spell.id, reel.rolledNumber) * mult;
 
     for (const enemy of targetList) {
-      dealDamageToEnemy(ctx, enemy.uid, baseDmg, spell.element, {
+      let bonusDmg = 0;
+      if (spell.element === 'fire' && ctx.derived.fireMaxHpDmgPct > 0) {
+        bonusDmg += Math.round(enemy.maxHp * (ctx.derived.fireMaxHpDmgPct / 100));
+      }
+      if (spell.element === 'electric' && ctx.derived.electricCurrentHpDmgPct > 0) {
+        bonusDmg += Math.round(enemy.hp * (ctx.derived.electricCurrentHpDmgPct / 100));
+      }
+      if (spell.element === 'earth' && ctx.derived.earthShieldDmgPct > 0 && ctx.state.wizard.shield > 0) {
+        bonusDmg += Math.round(ctx.state.wizard.shield * (ctx.derived.earthShieldDmgPct / 100));
+      }
+      dealDamageToEnemy(ctx, enemy.uid, baseDmg + bonusDmg, spell.element, {
         guaranteedCrit: forceCritAndChain || (spell.id === 'spell_astral_maelstrom'),
         isSingleTarget: targetList.length === 1,
         isUltraShowstopper: isUltra,
@@ -1005,6 +1204,189 @@ export function resolveV3Cast(
 
   const activeReels = slot.reels.filter((r) => !r.isFizzle && r.rolledNumber >= 1);
 
+  // 1.5. ELEMENTAL & CHAOS CHARGING ORBS (T3=2r, T4=3r, T5=4r)
+  //      - Only ONE charging orb can be active at a time!
+  //      - Highest Tier (T5 > T4 > T3) always wins priority when starting!
+  const orbCandidates = derived.specials
+    .filter((s) => s.special.kind === 'chaos_orb')
+    .sort((a, b) => (getItemDef(b.itemId)?.tier ?? 0) - (getItemDef(a.itemId)?.tier ?? 0));
+
+  if (ctx.state.chaosOrb?.phase === 'releasing') {
+    const orb = ctx.state.chaosOrb;
+    const elem = orb.orbElement ?? 'chaos';
+    const living = getLivingEnemies(ctx.state.enemies);
+    const charges = Math.max(1, orb.charges ?? 1);
+    if (elem === 'fire') {
+      const pct = (2 * charges) / 100;
+      ctx.events.push({ type: 'banner', text: `FIRE BALL ${2 * charges}% HP!`, tone: 'ultra' });
+      for (const e of living) {
+        dealDamageToEnemy(ctx, e.uid, Math.max(1, Math.round(e.maxHp * pct)), 'fire', { isUltraShowstopper: true });
+      }
+    } else if (elem === 'ice') {
+      const bonus = 1 + 0.5 * charges;
+      ctx.events.push({ type: 'banner', text: `ICE STORM ×${bonus.toFixed(1)}!`, tone: 'ultra' });
+      for (const e of living) {
+        const dmg = derived.effectivePower * (e.frozenTurns > 0 ? bonus : 1);
+        dealDamageToEnemy(ctx, e.uid, dmg, 'ice', { isUltraShowstopper: true });
+      }
+    } else if (elem === 'electric') {
+      ctx.events.push({ type: 'banner', text: `ELEC FIELD +${charges * 10}%!`, tone: 'combo' });
+    } else if (elem === 'earth') {
+      const slamDmg = Math.max(1, Math.round((orb.wallShieldSnapshot ?? ctx.state.wizard.shield) * 5));
+      ctx.events.push({ type: 'banner', text: `EARTH WALL ${slamDmg}!`, tone: 'ultra' });
+      for (const e of living) {
+        dealDamageToEnemy(ctx, e.uid, slamDmg, 'earth', { isUltraShowstopper: true });
+      }
+    } else {
+      ctx.events.push({
+        type: 'banner',
+        text: `CHAOS BALL ${orb.accumulatedDmg}!`,
+        tone: 'chaos',
+        isUltraShowstopper: true,
+      });
+      for (const enemy of living) {
+        dealDamageToEnemy(ctx, enemy.uid, orb.accumulatedDmg, 'chaos', {
+          isUltraShowstopper: true,
+          chaosTier: 5,
+        });
+      }
+    }
+    const nextLeft = orb.roundsLeft - 1;
+    ctx.state = {
+      ...ctx.state,
+      chaosOrb: nextLeft <= 0 ? null : { ...orb, roundsLeft: nextLeft },
+    };
+  } else if (ctx.state.chaosOrb?.phase === 'charging' && activeReels.length > 0) {
+    const existing = ctx.state.chaosOrb;
+    const elem = existing.orbElement ?? 'chaos';
+    if (elem === 'chaos') {
+      const roundDmg = Math.max(
+        1,
+        Math.round(
+          activeReels.reduce(
+            (sum, r) => sum + computeSpellBaseDamage(derived.effectivePower, r.spellId, r.rolledNumber),
+            0,
+          ),
+        ),
+      );
+      const nextAcc = existing.accumulatedDmg * 2 + roundDmg;
+      const nextLeft = existing.roundsLeft - 1;
+      healMaxHpPct(ctx, 10);
+      ctx.state = {
+        ...ctx.state,
+        chaosOrb:
+          nextLeft <= 0
+            ? { ...existing, phase: 'releasing', roundsLeft: existing.chargeRoundsTotal, accumulatedDmg: nextAcc }
+            : { ...existing, roundsLeft: nextLeft, accumulatedDmg: nextAcc },
+      };
+      ctx.events.push({
+        type: 'banner',
+        text: nextLeft <= 0 ? `ORB READY: ${nextAcc}!` : `CHARGING ORB: ${nextAcc} (${nextLeft}r)`,
+        tone: 'chaos',
+      });
+      const scaledGain = Math.round((ctx.overloadGainTotal + 15) * derived.overloadGainMult);
+      const nextOverload = ctx.state.overloadCharge + scaledGain;
+      ctx.state = { ...ctx.state, overloadCharge: nextOverload };
+      return {
+        state: ctx.state,
+        events: tagBeatAndLanes(ctx.events, 'wizard_cast'),
+        highestHit: ctx.highestHit,
+        castSpellIds: ctx.castSpellIds,
+        defeatedEnemyIds: ctx.defeatedEnemyIds,
+        triggeredRelicIds: [existing.sourceItemId],
+        overloadTriggered: nextOverload >= ctx.state.overloadThreshold,
+      };
+    } else {
+      // Non-chaos elemental charging: attacks proceed as usual!
+      const matchingCount = activeReels.filter((r) => r.element === elem).length;
+      const nextCharges = (existing.charges ?? 1) + Math.max(0, matchingCount);
+      const nextLeft = existing.roundsLeft - 1;
+      if (elem === 'earth' && matchingCount > 0) {
+        grantShieldPct(ctx, 10 * matchingCount);
+      }
+      ctx.state = {
+        ...ctx.state,
+        chaosOrb:
+          nextLeft <= 0
+            ? {
+                ...existing,
+                phase: 'releasing',
+                roundsLeft: existing.chargeRoundsTotal,
+                charges: nextCharges,
+                wallShieldSnapshot: elem === 'earth' ? ctx.state.wizard.shield : undefined,
+              }
+            : { ...existing, roundsLeft: nextLeft, charges: nextCharges },
+      };
+    }
+  } else if (!ctx.state.chaosOrb && orbCandidates.length > 0 && activeReels.length > 0) {
+    // Pick highest-tier matching orb whose trigger criteria fired this round!
+    const matched = orbCandidates.find((s) => {
+      if (s.special.kind !== 'chaos_orb') return false;
+      const elem = s.special.orbElement ?? 'chaos';
+      if (elem === 'chaos') return slot.chaosTier >= 3;
+      return activeReels.some((r) => r.element === elem);
+    });
+    if (matched && matched.special.kind === 'chaos_orb') {
+      const elem = matched.special.orbElement ?? 'chaos';
+      const tier = getItemDef(matched.itemId)?.tier ?? 3;
+      const total = matched.special.chargeRounds;
+      if (elem === 'chaos') {
+        const roundDmg = Math.max(
+          1,
+          Math.round(
+            activeReels.reduce(
+              (sum, r) => sum + computeSpellBaseDamage(derived.effectivePower, r.spellId, r.rolledNumber),
+              0,
+            ),
+          ),
+        );
+        healMaxHpPct(ctx, 10);
+        ctx.state = {
+          ...ctx.state,
+          chaosOrb: {
+            phase: 'charging',
+            orbElement: 'chaos',
+            tier,
+            chargeRoundsTotal: total,
+            roundsLeft: Math.max(1, total - 1),
+            accumulatedDmg: roundDmg,
+            sourceItemId: matched.itemId,
+          },
+        };
+        ctx.events.push({ type: 'banner', text: `CHARGING ORB: ${roundDmg} (${total - 1}r)`, tone: 'chaos' });
+        const scaledGain = Math.round((ctx.overloadGainTotal + 15) * derived.overloadGainMult);
+        const nextOverload = ctx.state.overloadCharge + scaledGain;
+        ctx.state = { ...ctx.state, overloadCharge: nextOverload };
+        return {
+          state: ctx.state,
+          events: tagBeatAndLanes(ctx.events, 'wizard_cast'),
+          highestHit: ctx.highestHit,
+          castSpellIds: ctx.castSpellIds,
+          defeatedEnemyIds: ctx.defeatedEnemyIds,
+          triggeredRelicIds: [matched.itemId],
+          overloadTriggered: nextOverload >= ctx.state.overloadThreshold,
+        };
+      } else {
+        const matchingCount = activeReels.filter((r) => r.element === elem).length;
+        if (elem === 'earth') grantShieldPct(ctx, 50);
+        ctx.state = {
+          ...ctx.state,
+          chaosOrb: {
+            phase: 'charging',
+            orbElement: elem,
+            tier,
+            chargeRoundsTotal: total,
+            roundsLeft: total,
+            accumulatedDmg: 0,
+            charges: matchingCount,
+            sourceItemId: matched.itemId,
+          },
+        };
+        ctx.events.push({ type: 'banner', text: `${elem.toUpperCase()} CHARGE (${total}r)!`, tone: 'combo' });
+      }
+    }
+  }
+
   // 2. CHAOS RESOLUTION (HIGHEST PRIORITY!)
   if (slot.chaosTier >= 3 && activeReels.length > 0) {
     const cTier = slot.chaosTier as 3 | 4 | 5;
@@ -1151,6 +1533,44 @@ export function resolveV3Cast(
             const p = resolvePrimaryTarget(ctx.state.enemies, ctx.targetUid);
             if (p) applyMarked(ctx, p.uid);
           }
+        } else if (
+          sp.special.kind === 'on_element_buff_3r' &&
+          sp.special.element === reel.element
+        ) {
+          ctx.triggeredRelicIds.add(sp.itemId);
+          const tb = { ...(ctx.state.tempBuffs ?? {}) };
+          if (sp.special.dodge100Next) tb.dodge100Turns = 3;
+          if (sp.special.damageReducePct) {
+            tb.dmgReducePct = sp.special.damageReducePct;
+            tb.dmgReduceTurns = 3;
+          }
+          if (sp.special.elementDmgBoostPct) {
+            tb.elementDmgBoostElement = sp.special.element;
+            tb.elementDmgBoostPct = sp.special.elementDmgBoostPct;
+            tb.elementDmgBoostTurns = 3;
+          }
+          if (sp.special.reflectPct) {
+            tb.reflectPct = sp.special.reflectPct;
+            tb.reflectTurns = 3;
+          }
+          ctx.state = { ...ctx.state, tempBuffs: tb };
+        } else if (
+          sp.special.kind === 'on_spell_destroy' &&
+          (sp.special.element === 'any' || sp.special.element === reel.element) &&
+          (!sp.special.requireUltra || reel.rolledNumber >= 8) &&
+          (!sp.special.requireRareOrUltra || reel.rolledNumber >= 5)
+        ) {
+          const des = destroyFirstActiveItem(ctx.state, sp.itemId, ctx.events);
+          if (des.destroyed) {
+            ctx.state = des.state;
+            ctx.triggeredRelicIds.add(sp.itemId);
+            const w = { ...ctx.state.wizard };
+            if (sp.special.permPower) w.basePower += sp.special.permPower;
+            if (sp.special.permDefence) w.defence += sp.special.permDefence;
+            if (sp.special.permManaLimit) w.manaLimit += sp.special.permManaLimit;
+            ctx.state = { ...ctx.state, wizard: w };
+            if (sp.special.healMaxHpPct) healMaxHpPct(ctx, sp.special.healMaxHpPct);
+          }
         }
       }
     }
@@ -1289,14 +1709,24 @@ export function resolveEnemyTurn(state: ActiveRunSave): {
       continue;
     }
 
-    // 3. Frozen skips turn (countdown paused)
+    // 3. Frozen skips turn (countdown paused); grants 2 rounds freeze immunity when thawing!
     if (enemy.frozenTurns > 0) {
-      enemy = { ...enemy, frozenTurns: enemy.frozenTurns - 1 };
+      const nextFrozen = enemy.frozenTurns - 1;
+      enemy = {
+        ...enemy,
+        frozenTurns: nextFrozen,
+        freezeImmuneTurns: nextFrozen === 0 ? 2 : enemy.freezeImmuneTurns,
+      };
       curState = {
         ...curState,
         enemies: curState.enemies.map((e) => (e.uid === enemy!.uid ? enemy! : e)),
       };
       continue;
+    }
+
+    // Decrement freeze immunity once thawed
+    if ((enemy.freezeImmuneTurns ?? 0) > 0) {
+      enemy = { ...enemy, freezeImmuneTurns: Math.max(0, (enemy.freezeImmuneTurns ?? 0) - 1) };
     }
 
     const dmgBuffMult =
@@ -1306,6 +1736,62 @@ export function resolveEnemyTurn(state: ActiveRunSave): {
     const enrageMult = enemy.enraged ? 1.25 : 1;
     const attackDmg = Math.round(enemy.dmg * enrageMult * dmgBuffMult);
     const ultraDmg = Math.round(enemy.ultraDmg * enrageMult);
+
+    // 4a. BOOMER FAMILY: does NOT normal attack! Freeze delays countdown!
+    if (def.traits.includes('boomer')) {
+      const curCd = enemy.boomCountdown ?? def.boomCountdown ?? 3;
+      // Boomer Boss: when HP drops below 50%, start lethal countdown dealing 100% Wizard Max HP!
+      if (def.rank === 'boss' && !enemy.boomPhase2Started && enemy.hp < enemy.maxHp * 0.5) {
+        enemy = { ...enemy, boomPhase2Started: true, boomCountdown: 2 };
+        events.push({ type: 'banner', text: 'FINAL FUSE: 2 TURNS!', tone: 'warning' });
+      } else if (curCd <= 1) {
+        // KABOOM!
+        if (def.rank === 'boss') {
+          const lethalDmg = enemy.boomPhase2Started ? curState.wizard.maxHp : Math.round(ultraDmg * 1.4);
+          const hit = applyDamageToWizard(curState, lethalDmg, enemy.boomPhase2Started ? 0 : derived.defence, events);
+          curState = hit.state;
+          events.push({ type: 'enemy_action', enemyUid: enemy.uid, intent: 'ultra_execute', spellName: 'DOOMSDAY BLAST!' });
+          if (!enemy.boomPhase2Started && curState.enemies.filter((e) => e.hp > 0).length + newSummons.length < 3) {
+            const b = createActiveEnemy('enemy_boomer_normal', `bm_${curState.turn}_${newSummons.length}`, curState.stage, 0.55, 0.8, true);
+            b.boomCountdown = 1;
+            newSummons.push(b);
+          }
+          enemy = { ...enemy, boomCountdown: def.boomCountdown ?? 3 };
+        } else if (def.rank === 'elite') {
+          const hit = applyDamageToWizard(curState, Math.round(attackDmg * 2.8), derived.defence, events);
+          curState = hit.state;
+          events.push({ type: 'enemy_action', enemyUid: enemy.uid, intent: 'ultra_execute', spellName: 'CLUSTER BOOM!' });
+          if (curState.enemies.filter((e) => e.hp > 0).length + newSummons.length < 3) {
+            newSummons.push(createActiveEnemy('enemy_boomer_normal', `bme_${curState.turn}_1`, curState.stage, 0.55, 0.75, true));
+          }
+          enemy = { ...enemy, boomCountdown: def.boomCountdown ?? 4 };
+        } else {
+          // Normal boomer explodes and dies!
+          const hit = applyDamageToWizard(curState, Math.round(attackDmg * 3.0), derived.defence, events);
+          curState = hit.state;
+          events.push({ type: 'enemy_action', enemyUid: enemy.uid, intent: 'ultra_execute', spellName: 'KABOOM!' });
+          enemy = { ...enemy, hp: 0, boomCountdown: 0 };
+          events.push({ type: 'enemy_defeated', enemyUid: enemy.uid, enemyId: enemy.enemyId, rank: def.rank, isSummon: enemy.isSummon });
+        }
+      } else {
+        enemy = { ...enemy, boomCountdown: curCd - 1 };
+        if (def.rank === 'boss' && curCd === 2 && !newSummons.some((s) => s.enemyId === 'enemy_boomer_normal')) {
+          const activeNorm = curState.enemies.filter((e) => e.hp > 0 && e.enemyId === 'enemy_boomer_normal').length;
+          if (activeNorm < 1) {
+            const b = createActiveEnemy('enemy_boomer_normal', `bmb_${curState.turn}`, curState.stage, 0.45, 0.75, true);
+            b.boomCountdown = 1;
+            newSummons.push(b);
+          }
+        }
+        events.push({ type: 'enemy_action', enemyUid: enemy.uid, intent: 'buff', spellName: `FUSE: ${curCd - 1}` });
+      }
+      curState = {
+        ...curState,
+        enemies: curState.enemies.map((e) => (e.uid === enemy!.uid ? enemy! : e)),
+      };
+      if (curState.wizard.hp <= 0) break;
+      continue;
+    }
 
     // 4. Charging / Ultra execute / Elite & Boss Equipped Item Passives
     if (enemy.equippedItemIds && enemy.equippedItemIds.length > 0 && enemy.hp > 0) {
@@ -1324,6 +1810,15 @@ export function resolveEnemyTurn(state: ActiveRunSave): {
 
     if (enemy.intent === 'charging_ultra' && enemy.chargeRemaining > 0) {
       const rem = enemy.chargeRemaining - 1;
+      // Enemy STILL performs a normal attack every round while charging!
+      const dodged = rollWizardDodge(curState, derived.dodgeChancePct);
+      curState = dodged.state;
+      if (!dodged.evaded) {
+        const hit = applyDamageToWizard(curState, attackDmg, derived.defence, events);
+        curState = hit.state;
+      } else {
+        events.push({ type: 'banner', text: 'DODGE!', tone: 'info' });
+      }
       enemy = {
         ...enemy,
         chargeRemaining: rem,
@@ -1332,32 +1827,72 @@ export function resolveEnemyTurn(state: ActiveRunSave): {
       events.push({
         type: 'enemy_action',
         enemyUid: enemy.uid,
-        intent: enemy.intent,
-        spellName: def.ultraName,
+        intent: 'attack',
+        spellName: rem <= 0 ? def.ultraName : undefined,
       });
     } else if (enemy.intent === 'ultra_execute') {
-      const hit = applyDamageToWizard(curState, ultraDmg, derived.defence, events);
-      curState = hit.state;
-      events.push({
-        type: 'enemy_action',
-        enemyUid: enemy.uid,
-        intent: 'ultra_execute',
-        spellName: def.ultraName ?? 'Special Blast',
-        blockedByDefence: hit.blockedByDefence,
-      });
+      // Elite & Boss Ultra: 5x normal attack damage + fixed % of Wizard Max HP (15% elite, 25% boss)!
+      const fixedHpPct = def.rank === 'boss' ? 0.25 : 0.15;
+      const empoweredUltraDmg =
+        Math.round(attackDmg * 5) + Math.round(curState.wizard.maxHp * fixedHpPct);
+      const dodged = rollWizardDodge(curState, derived.dodgeChancePct);
+      curState = dodged.state;
+      if (!dodged.evaded) {
+        const hit = applyDamageToWizard(curState, empoweredUltraDmg, derived.defence, events);
+        curState = hit.state;
+        events.push({
+          type: 'enemy_action',
+          enemyUid: enemy.uid,
+          intent: 'ultra_execute',
+          spellName: def.ultraName ?? 'Special Blast',
+          blockedByDefence: hit.blockedByDefence,
+        });
+      } else {
+        events.push({
+          type: 'enemy_action',
+          enemyUid: enemy.uid,
+          intent: 'ultra_execute',
+          spellName: def.ultraName ?? 'Special Blast',
+        });
+        events.push({ type: 'banner', text: 'DODGED ULTRA!', tone: 'info' });
+      }
       enemy = {
         ...enemy,
         intent: 'attack',
         chargeRemaining: 0,
         chillDelayApplied: 0,
       };
+    } else if (enemy.intent === 'small_spell') {
+      // Elite & Boss Spell: 3x normal attack damage + special effect (gains +15% Max HP Shield)
+      const spellDmg = Math.round(attackDmg * 3);
+      const dodged = rollWizardDodge(curState, derived.dodgeChancePct);
+      curState = dodged.state;
+      if (!dodged.evaded) {
+        const hit = applyDamageToWizard(curState, spellDmg, derived.defence, events);
+        curState = hit.state;
+      } else {
+        events.push({ type: 'banner', text: 'DODGE!', tone: 'info' });
+      }
+      const spellShield = Math.max(4, Math.round(enemy.maxHp * 0.15));
+      enemy = {
+        ...enemy,
+        shield: enemy.shield + spellShield,
+        intent: 'attack',
+      };
+      events.push({ type: 'shield', target: enemy.uid, amount: spellShield });
+      events.push({
+        type: 'enemy_action',
+        enemyUid: enemy.uid,
+        intent: 'small_spell',
+        spellName: def.ultraName ? `${def.ultraName} (Spell)` : 'Arcane Spell',
+      });
     } else if (
       def.traits.includes('summoner') &&
       !enemy.summonUsed &&
       curState.enemies.filter((e) => e.hp > 0).length + newSummons.length < 3 &&
       (enemy.turnCounter ?? 0) >= 1
     ) {
-      // Spawn a smaller minion (defeating it fills +25 Overload!)
+      // Spawn a smaller minion (defeating it fills +25 Overload!) AND still do a normal attack
       const biome = getBiomeForStage(curState.stage);
       const minionId = BIOME_MINION_ID[biome];
       const r = randomInt(curState.rngState, 0, 0xffffff);
@@ -1371,35 +1906,49 @@ export function resolveEnemyTurn(state: ActiveRunSave): {
         true,
       );
       newSummons.push(minion);
+      const hit = applyDamageToWizard(curState, attackDmg, derived.defence, events);
+      curState = hit.state;
       enemy = { ...enemy, summonUsed: true, intent: 'attack' };
       events.push({
         type: 'enemy_action',
         enemyUid: enemy.uid,
         intent: 'summon',
         summonedEnemyUid: minion.uid,
+        blockedByDefence: hit.blockedByDefence,
       });
     } else {
-      const hit = applyDamageToWizard(curState, attackDmg, derived.defence, events);
-      curState = hit.state;
-
-      // Siphon steals 5 Stones if unshielded
-      if (def.traits.includes('siphon') && hit.hpLost > 0 && curState.stones > 0) {
-        const stolen = Math.min(5, curState.stones);
-        curState = { ...curState, stones: curState.stones - stolen };
+      const dodged = rollWizardDodge(curState, derived.dodgeChancePct);
+      curState = dodged.state;
+      if (dodged.evaded) {
+        events.push({ type: 'banner', text: 'DODGE!', tone: 'info' });
         events.push({
           type: 'enemy_action',
           enemyUid: enemy.uid,
           intent: 'attack',
-          blockedByDefence: hit.blockedByDefence,
-          stoleStones: stolen,
         });
       } else {
-        events.push({
-          type: 'enemy_action',
-          enemyUid: enemy.uid,
-          intent: 'attack',
-          blockedByDefence: hit.blockedByDefence,
-        });
+        const hit = applyDamageToWizard(curState, attackDmg, derived.defence, events);
+        curState = hit.state;
+
+        // Siphon steals 5 Stones if unshielded
+        if (def.traits.includes('siphon') && hit.hpLost > 0 && curState.stones > 0) {
+          const stolen = Math.min(5, curState.stones);
+          curState = { ...curState, stones: curState.stones - stolen };
+          events.push({
+            type: 'enemy_action',
+            enemyUid: enemy.uid,
+            intent: 'attack',
+            blockedByDefence: hit.blockedByDefence,
+            stoleStones: stolen,
+          });
+        } else {
+          events.push({
+            type: 'enemy_action',
+            enemyUid: enemy.uid,
+            intent: 'attack',
+            blockedByDefence: hit.blockedByDefence,
+          });
+        }
       }
 
       // Queue next Ultra for Elites/Bosses
@@ -1431,6 +1980,24 @@ export function resolveEnemyTurn(state: ActiveRunSave): {
 
   if (newSummons.length > 0) {
     curState = { ...curState, enemies: [...curState.enemies, ...newSummons] };
+  }
+
+  // Decrement 3-round tactical Wizard buffs
+  if (curState.tempBuffs) {
+    const tb = curState.tempBuffs;
+    curState = {
+      ...curState,
+      tempBuffs: {
+        dodge100Turns: Math.max(0, (tb.dodge100Turns ?? 0) - 1),
+        dmgReducePct: tb.dmgReducePct,
+        dmgReduceTurns: Math.max(0, (tb.dmgReduceTurns ?? 0) - 1),
+        elementDmgBoostElement: tb.elementDmgBoostElement,
+        elementDmgBoostPct: tb.elementDmgBoostPct,
+        elementDmgBoostTurns: Math.max(0, (tb.elementDmgBoostTurns ?? 0) - 1),
+        reflectPct: tb.reflectPct,
+        reflectTurns: Math.max(0, (tb.reflectTurns ?? 0) - 1),
+      },
+    };
   }
 
   // Silence unused constant warning while keeping reflect hook available

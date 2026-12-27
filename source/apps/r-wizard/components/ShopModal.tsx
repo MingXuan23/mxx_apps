@@ -54,7 +54,15 @@ export function ShopModal({
 
         <div className="min-h-0 flex-1 space-y-2 overflow-y-auto overscroll-contain p-2.5">
           {/* Items section */}
-          {shop.items.map((offer) => {
+          {[...shop.items]
+            .sort((a, b) => {
+              const defA = getItemDef(a.itemId);
+              const defB = getItemDef(b.itemId);
+              const diff = (defB?.tier ?? 0) - (defA?.tier ?? 0);
+              if (diff !== 0) return diff;
+              return (defA?.name ?? '').localeCompare(defB?.name ?? '');
+            })
+            .map((offer) => {
             const def = getItemDef(offer.itemId);
             if (!def) return null;
             const cat = CATEGORY_LIGHT_META[def.category];

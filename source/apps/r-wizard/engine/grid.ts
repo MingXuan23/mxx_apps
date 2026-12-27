@@ -92,6 +92,10 @@ export interface DerivedWizardStats {
   freeSecondDraftPick: boolean;
   freeFirstShopItem: boolean;
   overloadGainMult: number;
+  fireMaxHpDmgPct: number;
+  electricCurrentHpDmgPct: number;
+  earthShieldDmgPct: number;
+  dodgeChancePct: number;
   elementDmgPct: Record<SpellElement | 'all', number>;
   edgeShieldOnCastPct: number;
   edgeHealOnCastPct: number;
@@ -423,6 +427,9 @@ export function computeWizardDerivedStats(
   let flatDefence = 0;
   let flatMaxHp = 0;
   let flatManaLimit = 0;
+  let pctPower = 0;
+  let pctDefence = 0;
+  let pctMaxHp = 0;
   let critLockedZero = false;
   let critChance =
     WIZARD_BASE_CRIT_CHANCE + wizard.critChanceBonusTurn + wizard.statRoomUpgrades.critChance * 8;
@@ -436,6 +443,10 @@ export function computeWizardDerivedStats(
   let edgeShieldOnCastPct = 0;
   let edgeHealOnCastPct = 0;
   let activeEdgeCount = 0;
+  let fireMaxHpDmgPct = 0;
+  let electricCurrentHpDmgPct = 0;
+  let earthShieldDmgPct = 0;
+  let dodgeChancePct = 0;
 
   const elementDmgPct: Record<SpellElement | 'all', number> = {
     general: 0,
@@ -475,18 +486,26 @@ export function computeWizardDerivedStats(
       const extraStacks = Math.max(0, inst.stacks - 1);
 
       if (p.power) flatPower += scaleByReforge(p.power, inst.reforged);
+      if (p.powerPct) pctPower += scaleByReforge(p.powerPct, inst.reforged);
       if (p.defence) {
         const stackDef = def.id === 'item_fire_glove' || def.id === 'item_stone_bracer' ? extraStacks : 0;
         flatDefence += scaleByReforge(p.defence, inst.reforged) + stackDef;
       }
+      if (p.defencePct) pctDefence += scaleByReforge(p.defencePct, inst.reforged);
       if (p.maxHp) {
         const stackHp = def.id === 'item_frost_charm' ? extraStacks * 10 : 0;
         flatMaxHp += scaleByReforge(p.maxHp, inst.reforged) + stackHp;
       }
+      if (p.maxHpPct) pctMaxHp += scaleByReforge(p.maxHpPct, inst.reforged);
       if (p.critChance) {
         const stackCrit = def.id === 'item_spark_band' ? extraStacks * 5 : 0;
         critChance += scaleByReforge(p.critChance, inst.reforged) + stackCrit;
       }
+      if (p.bonusEnemyMaxHpDmgPct) fireMaxHpDmgPct += p.bonusEnemyMaxHpDmgPct;
+      if (p.bonusEnemyCurrentHpDmgPct) electricCurrentHpDmgPct += p.bonusEnemyCurrentHpDmgPct;
+      if (p.shieldDmgPct) earthShieldDmgPct += p.shieldDmgPct;
+      if (p.dodgeChancePct) dodgeChancePct += p.dodgeChancePct;
+      if (p.manaLimitBonus) flatManaLimit += p.manaLimitBonus;
 
       // ONLY General items can unlock extra reels or activate Chaos
       if (def.category === 'general') {
@@ -568,9 +587,19 @@ export function computeWizardDerivedStats(
     rr.min = Math.max(0, Math.min(rr.max, rr.min + edgeMinBonuses[elem]));
   }
 
-  const effectivePower = Math.max(1, wizard.basePower + flatPower);
-  const defence = Math.max(0, WIZARD_BASE_DEFENCE + wizard.defence + flatDefence);
-  const effectiveMaxHp = Math.max(1, WIZARD_BASE_HP + wizard.statRoomUpgrades.maxHp * 25 + flatMaxHp);
+  const effectivePower = Math.max(
+    1,
+    Math.round((wizard.basePower + flatPower) * (1 + pctPower / 100)),
+  );
+  const defence = Math.max(
+    0,
+    Math.round((WIZARD_BASE_DEFENCE + wizard.defence + flatDefence) * (1 + pctDefence / 100)),
+  );
+  const upgradedBaseHp = Math.round(WIZARD_BASE_HP * Math.pow(1.18, wizard.statRoomUpgrades.maxHp));
+  const effectiveMaxHp = Math.max(
+    1,
+    Math.round((upgradedBaseHp + flatMaxHp) * (1 + pctMaxHp / 100)),
+  );
   const reelCount = Math.max(
     WIZARD_BASE_REELS,
     Math.min(WIZARD_MAX_REELS, WIZARD_BASE_REELS + extraReels),
@@ -603,6 +632,10 @@ export function computeWizardDerivedStats(
     freeSecondDraftPick,
     freeFirstShopItem,
     overloadGainMult: 1 + overloadGainBonusPct / 100,
+    fireMaxHpDmgPct,
+    electricCurrentHpDmgPct,
+    earthShieldDmgPct,
+    dodgeChancePct: Math.min(55, dodgeChancePct),
     elementDmgPct,
     edgeShieldOnCastPct,
     edgeHealOnCastPct,
@@ -807,8 +840,34 @@ export function autoArrangeGrid(state: ActiveRunSave): {
     return { state, events: [], ok: true, activeEdgeLinks: 0, overflowItems: [] };
   }
 
-  // Sort items highest priority first
+  // Auto-merge duplicate stackable items before arranging!
+  const mergedItems: GridItemInstance[] = [];
+  for (const inst of items) {
+    const def = getItemDef(inst.itemId);
+    const maxStacks = def?.maxStacks ?? 1;
+    if (maxStacks > 1) {
+      let rem = inst.stacks;
+      for (const existing of mergedItems) {
+        if (existing.itemId === inst.itemId && existing.stacks < maxStacks) {
+          const room = maxStacks - existing.stacks;
+          const add = Math.min(room, rem);
+          existing.stacks += add;
+          rem -= add;
+          if (rem <= 0) break;
+        }
+      }
+      if (rem > 0) mergedItems.push({ ...inst, stacks: rem });
+    } else {
+      mergedItems.push(inst);
+    }
+  }
+  items.length = 0;
+  items.push(...mergedItems);
+
+  // Sort items highest priority first: max Tier (T5 -> T1), then base edge/stat score
   items.sort((a, b) => {
+    const tierDiff = (getItemDef(b.itemId)?.tier ?? 0) - (getItemDef(a.itemId)?.tier ?? 0);
+    if (tierDiff !== 0) return tierDiff;
     const diff = scoreItemBase(b) - scoreItemBase(a);
     if (diff !== 0) return diff;
     return a.uid.localeCompare(b.uid);
@@ -872,8 +931,23 @@ export function autoArrangeGrid(state: ActiveRunSave): {
     else activeGrid[ref.row]![ref.col] = val;
   };
 
+  const getGridTierSum = (grid: (GridItemInstance | null)[][]): number => {
+    let sum = 0;
+    for (let r = 0; r < grid.length; r++) {
+      for (let c = 0; c < grid[r]!.length; c++) {
+        const it = grid[r]![c];
+        if (it) sum += getItemDef(it.itemId)?.tier ?? 0;
+      }
+    }
+    return sum;
+  };
+
   let best = scoreActiveGridLayout(activeGrid);
-  // Up to 6 full passes of greedy swap hill-climbing (always terminates quickly on 25+5 slots)
+  let bestMana = getGridManaUsage(activeGrid);
+  let bestTierSum = getGridTierSum(activeGrid);
+
+  // Up to 6 full passes of greedy swap hill-climbing:
+  // Priority: (1) max mana used <= manaLimit, (2) max total Tier (T5->T1), (3) max edge combination score
   for (let pass = 0; pass < 6; pass++) {
     let improved = false;
     for (let i = 0; i < slots.length; i++) {
@@ -896,12 +970,19 @@ export function autoArrangeGrid(state: ActiveRunSave): {
           setSlot(b, itemB);
           continue;
         }
+        const nextTierSum = getGridTierSum(activeGrid);
         const candidate = scoreActiveGridLayout(activeGrid);
-        if (
-          candidate.total > best.total ||
-          (candidate.total === best.total && candidate.activeEdges > best.activeEdges)
-        ) {
+        const isBetter =
+          nextManaUsed > bestMana ||
+          (nextManaUsed === bestMana && nextTierSum > bestTierSum) ||
+          (nextManaUsed === bestMana &&
+            nextTierSum === bestTierSum &&
+            (candidate.total > best.total ||
+              (candidate.total === best.total && candidate.activeEdges > best.activeEdges)));
+        if (isBetter) {
           best = candidate;
+          bestMana = nextManaUsed;
+          bestTierSum = nextTierSum;
           improved = true;
         } else {
           // Revert swap

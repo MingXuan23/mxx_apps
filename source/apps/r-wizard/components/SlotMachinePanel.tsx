@@ -48,6 +48,7 @@ export interface SlotMachinePanelProps {
   reelCount: number;
   chaosEnabled: boolean;
   autoSpin: boolean;
+  autoMode?: 0 | 1 | 2;
   speedMultiplier: 1 | 2;
   spinSequence: number;
   canInteract: boolean;
@@ -85,6 +86,7 @@ export function SlotMachinePanel({
   reelCount,
   chaosEnabled,
   autoSpin,
+  autoMode,
   speedMultiplier,
   spinSequence,
   canInteract,
@@ -566,20 +568,35 @@ export function SlotMachinePanel({
           </button>
         )}
 
-        <button
-          type="button"
-          onClick={onToggleAuto}
-          aria-label={autoSpin ? 'Disable auto spin' : 'Enable auto spin'}
-          aria-pressed={autoSpin}
-          className={`flex h-11 w-20 shrink-0 flex-col items-center justify-center rounded-xl border-2 border-[#3b2f2f] border-b-4 text-[10px] font-black tracking-wider uppercase transition active:translate-y-0.5 ${
-            autoSpin
-              ? 'bg-[#4ade80] text-[#14532d]'
-              : 'bg-[#fdf6e3] text-[#3b2f2f]'
-          }`}
-        >
-          {autoSpin ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
-          <span className="mt-0.5 leading-none">AUTO</span>
-        </button>
+        {(() => {
+          const mode: 0 | 1 | 2 = autoMode ?? (autoSpin ? 1 : 0);
+          return (
+            <button
+              type="button"
+              onClick={onToggleAuto}
+              aria-label={
+                mode === 2
+                  ? 'Auto mode 2 active (click to turn off)'
+                  : mode === 1
+                    ? 'Auto mode 1 active (click for auto mode 2)'
+                    : 'Enable auto mode 1'
+              }
+              aria-pressed={mode > 0}
+              className={`flex h-11 w-20 shrink-0 flex-col items-center justify-center rounded-xl border-2 border-[#3b2f2f] border-b-4 text-[10px] font-black tracking-wider uppercase transition active:translate-y-0.5 ${
+                mode === 2
+                  ? 'bg-[#facc15] text-[#3b2f2f]'
+                  : mode === 1
+                    ? 'bg-[#4ade80] text-[#14532d]'
+                    : 'bg-[#fdf6e3] text-[#3b2f2f]'
+              }`}
+            >
+              {mode > 0 ? <Pause className="h-4 w-4" /> : <Play className="h-4 w-4" />}
+              <span className="mt-0.5 leading-none">
+                {mode === 2 ? 'AUTO 2' : mode === 1 ? 'AUTO 1' : 'AUTO'}
+              </span>
+            </button>
+          );
+        })()}
       </div>
     </div>
   );
