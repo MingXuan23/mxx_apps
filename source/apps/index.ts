@@ -1,6 +1,5 @@
 import type { MiniAppManifest } from '@main/core/registry/types';
 import { rWizardManifest } from './r-wizard/manifest';
-import { rWizardManifest } from './r-wizard/manifest';
 import { ticTacToeManifest } from './tic-tac-toe/manifest';
 import { velocitySlingshotManifest } from './velocity-slingshot/manifest';
 import { wTowerManifest } from './w-tower/manifest';
