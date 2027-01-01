@@ -169,6 +169,67 @@ async function main() {
     console.log(`Saved: ${shot5}`);
     await page.mouse.up().catch(() => {});
 
+    // 7. W Tower — Portrait Mobile (430×932): Title, Active Wave 1, Codex
+    await page.goto(`${baseUrl}/apps/w-tower`, { waitUntil: 'networkidle' });
+    await page.getByRole('button', { name: /Start Defense/i }).waitFor({ state: 'visible' });
+    await page.waitForTimeout(450);
+    const wt1 = path.join(appOutDir, '06-w-tower-portrait-title.png');
+    await page.screenshot({ path: wt1 });
+    console.log(`Saved: ${wt1}`);
+
+    await page.getByRole('button', { name: /Start Defense/i }).click();
+    await page.getByRole('dialog', { name: /How to Play Tutorial/i }).waitFor({ state: 'visible' });
+    await page.waitForTimeout(300);
+    const wtTut = path.join(appOutDir, '06a-w-tower-tutorial.png');
+    await page.screenshot({ path: wtTut });
+    console.log(`Saved: ${wtTut}`);
+    await page.getByRole('button', { name: /Skip/i }).click();
+
+    await page.getByRole('dialog', { name: /Wave 1 Briefing/i }).waitFor({ state: 'visible' });
+    await page.waitForTimeout(300);
+    const wtBrief = path.join(appOutDir, '06b-w-tower-wave-briefing.png');
+    await page.screenshot({ path: wtBrief });
+    console.log(`Saved: ${wtBrief}`);
+    await page.getByRole('button', { name: /Start Wave 1/i }).click();
+    await page.waitForTimeout(2200);
+    const wt2 = path.join(appOutDir, '07-w-tower-portrait-gameplay.png');
+    await page.screenshot({ path: wt2 });
+    console.log(`Saved: ${wt2}`);
+
+    await page.getByRole('button', { name: 'Open Arcane Codex' }).click();
+    await page.getByRole('dialog', { name: 'Arcane Codex' }).waitFor({ state: 'visible' });
+    await page.waitForTimeout(250);
+    const wt3 = path.join(appOutDir, '08-w-tower-codex-modal.png');
+    await page.screenshot({ path: wt3 });
+    console.log(`Saved: ${wt3}`);
+    await page.getByRole('button', { name: 'Close codex' }).click();
+    await page.getByRole('button', { name: 'Open wizard, tower, and wall stats' }).click();
+    await page.getByRole('dialog', { name: 'Wizard, tower, and wall stats' }).waitFor({ state: 'visible' });
+    await page.waitForTimeout(200);
+    const wtStats = path.join(appOutDir, '08b-w-tower-stats-modal.png');
+    await page.screenshot({ path: wtStats });
+    console.log(`Saved: ${wtStats}`);
+
+    // 8. W Tower — Desktop Landscape (1280×800) with Arcane Library Framing
+    const deskCtx = await browser.newContext({
+      viewport: { width: 1280, height: 800 },
+      deviceScaleFactor: 1,
+    });
+    const deskPage = await deskCtx.newPage();
+    await deskPage.goto(`${baseUrl}/apps/w-tower`, { waitUntil: 'networkidle' });
+    await deskPage.getByRole('button', { name: /Start Defense/i }).click();
+    const deskTut = deskPage.getByRole('dialog', { name: /How to Play Tutorial/i });
+    if (await deskTut.isVisible().catch(() => false)) {
+      await deskPage.getByRole('button', { name: /Skip/i }).click();
+    }
+    await deskPage.getByRole('dialog', { name: /Wave 1 Briefing/i }).waitFor({ state: 'visible' });
+    await deskPage.getByRole('button', { name: /Start Wave 1/i }).click();
+    await deskPage.waitForTimeout(1800);
+    const wt4 = path.join(appOutDir, '09-w-tower-desktop-library-frame.png');
+    await deskPage.screenshot({ path: wt4 });
+    console.log(`Saved: ${wt4}`);
+    await deskCtx.close();
+
     console.log(`\nVisual verification passed! Screenshots saved under result/${dateIso}/`);
   } finally {
     if (browser) {
