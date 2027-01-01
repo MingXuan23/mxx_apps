@@ -1,0 +1,451 @@
+{
+  "sheets": {
+    "stones": {
+      "width": 256,
+      "height": 32,
+      "bytes": 1874
+    },
+    "enemies": {
+      "width": 288,
+      "height": 192,
+      "bytes": 5566
+    },
+    "bosses": {
+      "width": 192,
+      "height": 768,
+      "bytes": 7673
+    },
+    "towers": {
+      "width": 384,
+      "height": 64,
+      "bytes": 1926
+    },
+    "tiles": {
+      "width": 192,
+      "height": 32,
+      "bytes": 837
+    }
+  },
+  "sprites": {
+    "stone-general": {
+      "sheet": "stones",
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "stone-fire": {
+      "sheet": "stones",
+      "x": 32,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "stone-ice": {
+      "sheet": "stones",
+      "x": 64,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "stone-void": {
+      "sheet": "stones",
+      "x": 96,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "stone-time": {
+      "sheet": "stones",
+      "x": 128,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "stone-earth": {
+      "sheet": "stones",
+      "x": 160,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "stone-electric": {
+      "sheet": "stones",
+      "x": 192,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "stone-soul": {
+      "sheet": "stones",
+      "x": 224,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "slime-blob-0": {
+      "sheet": "enemies",
+      "x": 0,
+      "y": 0,
+      "w": 48,
+      "h": 48
+    },
+    "slime-acid-0": {
+      "sheet": "enemies",
+      "x": 96,
+      "y": 0,
+      "w": 48,
+      "h": 48
+    },
+    "slime-elite-0": {
+      "sheet": "enemies",
+      "x": 192,
+      "y": 0,
+      "w": 48,
+      "h": 48
+    },
+    "skel-rusher-0": {
+      "sheet": "enemies",
+      "x": 0,
+      "y": 48,
+      "w": 48,
+      "h": 48
+    },
+    "skel-shield-0": {
+      "sheet": "enemies",
+      "x": 96,
+      "y": 48,
+      "w": 48,
+      "h": 48
+    },
+    "skel-elite-0": {
+      "sheet": "enemies",
+      "x": 192,
+      "y": 48,
+      "w": 48,
+      "h": 48
+    },
+    "gob-raider-0": {
+      "sheet": "enemies",
+      "x": 0,
+      "y": 96,
+      "w": 48,
+      "h": 48
+    },
+    "gob-sapper-0": {
+      "sheet": "enemies",
+      "x": 96,
+      "y": 96,
+      "w": 48,
+      "h": 48
+    },
+    "gob-elite-0": {
+      "sheet": "enemies",
+      "x": 192,
+      "y": 96,
+      "w": 48,
+      "h": 48
+    },
+    "drag-drake-0": {
+      "sheet": "enemies",
+      "x": 0,
+      "y": 144,
+      "w": 48,
+      "h": 48
+    },
+    "drag-whelp-0": {
+      "sheet": "enemies",
+      "x": 96,
+      "y": 144,
+      "w": 48,
+      "h": 48
+    },
+    "drag-elite-0": {
+      "sheet": "enemies",
+      "x": 192,
+      "y": 144,
+      "w": 48,
+      "h": 48
+    },
+    "slime-blob-1": {
+      "sheet": "enemies",
+      "x": 48,
+      "y": 0,
+      "w": 48,
+      "h": 48
+    },
+    "slime-acid-1": {
+      "sheet": "enemies",
+      "x": 144,
+      "y": 0,
+      "w": 48,
+      "h": 48
+    },
+    "slime-elite-1": {
+      "sheet": "enemies",
+      "x": 240,
+      "y": 0,
+      "w": 48,
+      "h": 48
+    },
+    "skel-rusher-1": {
+      "sheet": "enemies",
+      "x": 48,
+      "y": 48,
+      "w": 48,
+      "h": 48
+    },
+    "skel-shield-1": {
+      "sheet": "enemies",
+      "x": 144,
+      "y": 48,
+      "w": 48,
+      "h": 48
+    },
+    "skel-elite-1": {
+      "sheet": "enemies",
+      "x": 240,
+      "y": 48,
+      "w": 48,
+      "h": 48
+    },
+    "gob-raider-1": {
+      "sheet": "enemies",
+      "x": 48,
+      "y": 96,
+      "w": 48,
+      "h": 48
+    },
+    "gob-sapper-1": {
+      "sheet": "enemies",
+      "x": 144,
+      "y": 96,
+      "w": 48,
+      "h": 48
+    },
+    "gob-elite-1": {
+      "sheet": "enemies",
+      "x": 240,
+      "y": 96,
+      "w": 48,
+      "h": 48
+    },
+    "drag-drake-1": {
+      "sheet": "enemies",
+      "x": 48,
+      "y": 144,
+      "w": 48,
+      "h": 48
+    },
+    "drag-whelp-1": {
+      "sheet": "enemies",
+      "x": 144,
+      "y": 144,
+      "w": 48,
+      "h": 48
+    },
+    "drag-elite-1": {
+      "sheet": "enemies",
+      "x": 240,
+      "y": 144,
+      "w": 48,
+      "h": 48
+    },
+    "boss-king-gelatin-0": {
+      "sheet": "bosses",
+      "x": 0,
+      "y": 0,
+      "w": 96,
+      "h": 96
+    },
+    "boss-king-gelatin-1": {
+      "sheet": "bosses",
+      "x": 96,
+      "y": 0,
+      "w": 96,
+      "h": 96
+    },
+    "boss-acid-matriarch-0": {
+      "sheet": "bosses",
+      "x": 0,
+      "y": 96,
+      "w": 96,
+      "h": 96
+    },
+    "boss-acid-matriarch-1": {
+      "sheet": "bosses",
+      "x": 96,
+      "y": 96,
+      "w": 96,
+      "h": 96
+    },
+    "boss-bone-general-0": {
+      "sheet": "bosses",
+      "x": 0,
+      "y": 192,
+      "w": 96,
+      "h": 96
+    },
+    "boss-bone-general-1": {
+      "sheet": "bosses",
+      "x": 96,
+      "y": 192,
+      "w": 96,
+      "h": 96
+    },
+    "boss-lich-overseer-0": {
+      "sheet": "bosses",
+      "x": 0,
+      "y": 288,
+      "w": 96,
+      "h": 96
+    },
+    "boss-lich-overseer-1": {
+      "sheet": "bosses",
+      "x": 96,
+      "y": 288,
+      "w": 96,
+      "h": 96
+    },
+    "boss-goblin-alchemist-0": {
+      "sheet": "bosses",
+      "x": 0,
+      "y": 384,
+      "w": 96,
+      "h": 96
+    },
+    "boss-goblin-alchemist-1": {
+      "sheet": "bosses",
+      "x": 96,
+      "y": 384,
+      "w": 96,
+      "h": 96
+    },
+    "boss-scrap-bombardier-0": {
+      "sheet": "bosses",
+      "x": 0,
+      "y": 480,
+      "w": 96,
+      "h": 96
+    },
+    "boss-scrap-bombardier-1": {
+      "sheet": "bosses",
+      "x": 96,
+      "y": 480,
+      "w": 96,
+      "h": 96
+    },
+    "boss-elder-drake-0": {
+      "sheet": "bosses",
+      "x": 0,
+      "y": 576,
+      "w": 96,
+      "h": 96
+    },
+    "boss-elder-drake-1": {
+      "sheet": "bosses",
+      "x": 96,
+      "y": 576,
+      "w": 96,
+      "h": 96
+    },
+    "boss-storm-wyrm-0": {
+      "sheet": "bosses",
+      "x": 0,
+      "y": 672,
+      "w": 96,
+      "h": 96
+    },
+    "boss-storm-wyrm-1": {
+      "sheet": "bosses",
+      "x": 96,
+      "y": 672,
+      "w": 96,
+      "h": 96
+    },
+    "tower-idle": {
+      "sheet": "towers",
+      "x": 0,
+      "y": 0,
+      "w": 64,
+      "h": 64
+    },
+    "tower-cast": {
+      "sheet": "towers",
+      "x": 64,
+      "y": 0,
+      "w": 64,
+      "h": 64
+    },
+    "tower-stun": {
+      "sheet": "towers",
+      "x": 128,
+      "y": 0,
+      "w": 64,
+      "h": 64
+    },
+    "wall-pristine": {
+      "sheet": "towers",
+      "x": 192,
+      "y": 0,
+      "w": 64,
+      "h": 64
+    },
+    "wall-cracked": {
+      "sheet": "towers",
+      "x": 256,
+      "y": 0,
+      "w": 64,
+      "h": 64
+    },
+    "wall-crumbling": {
+      "sheet": "towers",
+      "x": 320,
+      "y": 0,
+      "w": 64,
+      "h": 64
+    },
+    "flagstone-a": {
+      "sheet": "tiles",
+      "x": 0,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "flagstone-b": {
+      "sheet": "tiles",
+      "x": 32,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "summon-skeleton": {
+      "sheet": "tiles",
+      "x": 64,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "summon-knight": {
+      "sheet": "tiles",
+      "x": 96,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "summon-wraith": {
+      "sheet": "tiles",
+      "x": 128,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    },
+    "rift-core": {
+      "sheet": "tiles",
+      "x": 160,
+      "y": 0,
+      "w": 32,
+      "h": 32
+    }
+  }
+}
